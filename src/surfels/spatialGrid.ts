@@ -51,6 +51,25 @@ export class GrowingGrid {
     }
   }
 
+  /**
+   * Whether any inserted point in the 27 cells around (x, y, z) satisfies
+   * `test`, stopping at the first that does.
+   */
+  someNear(x: number, y: number, z: number, test: (point: number) => boolean): boolean {
+    const cx = Math.floor(x / this.cellSize);
+    const cy = Math.floor(y / this.cellSize);
+    const cz = Math.floor(z / this.cellSize);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const cell = this.cells.get(cellKey(cx + dx, cy + dy, cz + dz));
+          if (cell) for (const point of cell) if (test(point)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private keyAt(x: number, y: number, z: number): number {
     return cellKey(Math.floor(x / this.cellSize), Math.floor(y / this.cellSize), Math.floor(z / this.cellSize));
   }
