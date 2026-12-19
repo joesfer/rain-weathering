@@ -54,15 +54,29 @@ Two points are on the **same side** of the surface when their normals are within
 | `surfelAreas` | float32 | 1 per surfel |
 | `neighbourOffsets` | uint32 | surfel count + 1 |
 | `neighbourIndices` | uint32 | surfel *i*'s neighbours are entries `neighbourOffsets[i]` to `neighbourOffsets[i + 1]` |
+| `skyVisibility` | float32 | 1 per surfel |
+| `rainFlux` | float32 | 16 per surfel, one per wind direction |
 
-`manifest.json` records the mesh, spacing, seed, neighbour radius, surfel count, and each quantity's file, type, components and length. Any other implementation of the precompute must write the same format; `src/cache/format.ts` is its definition.
+`manifest.json` records the mesh, spacing, seed, neighbour radius, surfel count, and each quantity's file, type, components and length. Its `rain` section records the wind directions and ray counts behind `skyVisibility` and `rainFlux`. Any other implementation of the precompute must write the same format; `src/cache/format.ts` is its definition.
 
 ## The page
 
-`index.html` with `src/viewer/main.ts` draws a cache's surfels as points over the mesh, coloured by normal, area, neighbour count or height. URL parameters: `cache` (a folder name from `index.json`) and `attribute`.
+`index.html` with `src/viewer/main.ts` draws a cache's surfels as points over the mesh, coloured by normal, area, neighbour count, height, sky visibility, or rain flux for one wind direction. URL parameters: `cache` (a folder name from `index.json`) and `attribute`.
 
 ## Rays
 
 `src/rays/rayCaster.ts` is the only module that casts rays: a bounding volume hierarchy from three-mesh-bvh, on the CPU, counting triangles from both sides. Rays from a surfel start 0.01 spacings off the surface along its normal, so they can't hit the surfel's own triangle. An Embree-based precompute would replace this module and nothing else.
 
 On a million-triangle mesh it casts about 250,000 incoherent rays a second on one cloud CPU core.
+
+## Sky visibility and rain
+
+`src/rain/` gathers both from the surfels: each ray starts at a surfel, 0.01 spacings off the surface, and asks whether the way out to the sky is clear. Every surfel is evaluated directly, however small or steep. Splash isn't modelled.
+
+**Sky visibility** is the sky view factor: the cosine-weighted fraction of the hemisphere about the surfel's normal that is open sky. Directions below the horizon look at the ground and never count. An open horizontal surface scores 1, an open vertical wall 0.5, a downward-facing surface 0. Drying speed depends on it. 64 rays per surfel.
+
+**Rain flux** is the rain per unit area for each of 16 wind directions, per unit of rain intensity measured across the rain. Wind direction *k* blows towards azimuth *k* × 22.5°, measured in the horizontal plane from +x towards +z, and tilts the falling rain 30° from vertical towards it. A surfel with normal *n* receives max(0, −*d*·*n*) from rain falling along *d* if the ray from it along −*d* escapes, averaged over 32 directions *d* in a 10° cone that models the rain's spread.
+
+`src/rain/windDirections.ts` makes a rain event with any wind direction from the two nearest precomputed ones, weighted by angular distance.
+
+Direction sets are stratified (Hammersley points, shifted per surfel by a seeded random offset), so they cover each hemisphere or cone evenly without every surfel sharing the same directions. Directions that can't reach the sky (below the horizon, or rain arriving behind the surface) are never cast, which leaves about 290 rays per surfel: some six minutes for 300,000 surfels at 250,000 rays a second.

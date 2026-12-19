@@ -13,6 +13,7 @@ import { writeCache, writeCacheIndex } from '../cache/writeCache.ts';
 import { createCantilever } from '../mesh/cantilever.ts';
 import { parsePly } from '../mesh/loadPly.ts';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
+import { precomputeRain } from '../rain/rainPrecompute.ts';
 import { precomputeSurfels } from './surfelPrecompute.ts';
 
 const CACHE_ROOT = 'public/cache';
@@ -43,8 +44,12 @@ async function main(): Promise<void> {
   const started = performance.now();
   const { name, mesh } = await loadMesh(source);
   const contents = precomputeSurfels(mesh, { meshName: name, meshSource: source, spacing, seed });
+  const rainStarted = performance.now();
+  const rain = precomputeRain(mesh, contents);
+  const rainSeconds = (performance.now() - rainStarted) / 1000;
+  console.log(`Sky visibility and rain: ${(rain.raysCast / contents.manifest.surfelCount).toFixed(0)} rays per surfel, ${(rain.raysCast / rainSeconds / 1000).toFixed(0)}k rays/s, ${rainSeconds.toFixed(1)} s`);
   const folder = join(CACHE_ROOT, cacheFolderName(name, spacing));
-  await writeCache(folder, contents.manifest, contents.quantities);
+  await writeCache(folder, { ...contents.manifest, rain: rain.manifest }, { ...contents.quantities, ...rain.quantities });
   await writeCacheIndex(CACHE_ROOT);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
