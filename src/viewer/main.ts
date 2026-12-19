@@ -6,7 +6,8 @@
  * URL parameters: `cache` (a folder under /cache), `attribute` (the quantity
  * shown), `mode` (`field`, `surfels` or `debug`), `debug` (`points`,
  * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
- * spacings) and `view` (`front`, `side` or `threeQuarter`).
+ * spacings), `view` (`front`, `side` or `threeQuarter`) and `routing`
+ * (`adaptive`, `multiple` or `single`).
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -58,6 +59,11 @@ async function main(): Promise<void> {
   const spacing = cache.manifest.spacing;
   const surfels = await loadSurfels(cache);
   const flow = await loadFlowView(cache);
+  const routing = params.get('routing');
+  if (flow && (routing === 'adaptive' || routing === 'multiple' || routing === 'single') && routing !== flow.settings.routing) {
+    flow.settings.routing = routing;
+    flow.update();
+  }
   const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
 
   const vertexPositions = await cache.load(q.meshPositions, 'float32');

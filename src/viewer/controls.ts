@@ -134,7 +134,8 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
   if (options.flow) {
     panel.append(section('Flow',
       select([
-        { value: 'multiple', label: 'Multiple directions (film)' },
+        { value: 'adaptive', label: 'By slope (sheet to threads)' },
+        { value: 'multiple', label: 'Multiple directions (sheet)' },
         { value: 'single', label: 'Single direction (threads)' },
       ], options.flow.routing, on.routing),
       slider(
