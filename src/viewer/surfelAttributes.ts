@@ -1,5 +1,6 @@
 import { surfelQuantityNames as q } from '../cache/format.ts';
 import type { Cache } from '../cache/readCache.ts';
+import { loadRainAttributes } from '../rain/rainAttributes.ts';
 import { colourDirections, colourScalars } from './colourRamp.ts';
 
 /** A per-surfel quantity the page can colour surfels by. */
@@ -34,6 +35,7 @@ export async function loadSurfels(cache: Cache): Promise<LoadedSurfels> {
     ['area', { label: 'Area', colours: () => colourScalars(areas) }],
     ['neighbours', { label: 'Neighbour count', colours: () => colourScalars(neighbourCounts) }],
     ['height', { label: 'Height', colours: () => colourScalars(heights) }],
+    ...await loadRainAttributes(cache),
   ]);
   return { count, positions, attributes };
 }
