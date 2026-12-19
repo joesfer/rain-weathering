@@ -34,6 +34,7 @@ beforeAll(() => {
     neighbourOffsets: neighbours.offsets,
     neighbourIndices: neighbours.indices,
     dripLanding: landing,
+    neighbourRadius: NEIGHBOUR_RADIUS_IN_SPACINGS * spacing,
   });
   graph = buildFlowGraph(surface);
 });
@@ -108,6 +109,8 @@ describe('flow on the cantilever', () => {
         for (let i = 0; i < surfels.count; i++) {
           for (let k = g.offsets[i]; k < g.offsets[i + 1]; k++) {
             expect(surface.rank[g.targets[k]]).toBeGreaterThan(surface.rank[i]);
+            // Water never climbs.
+            expect(y(g.targets[k])).toBeLessThanOrEqual(y(i));
           }
         }
       }
@@ -120,9 +123,10 @@ describe('flow on the cantilever', () => {
     const awayFromEdge = top.filter((i) => alongSlope(i) < 1 - 2 * spacing);
     expectToFlowAlong(graph, awayFromEdge, downslope);
 
-    // Water starting near the upper edge collects along the lower edge, near
-    // the line straight down from where it started. Irregular neighbours make
-    // single paths wander: a thread more than a film.
+    // Water starting near the upper edge runs off the lower edge, wraps
+    // round it and drips off the mesh, near the line straight down from where
+    // it started. Irregular neighbours make single paths wander: a thread
+    // more than a film.
     const sources = top.filter((i) => alongSlope(i) < -0.9 && Math.abs(z(i)) < 0.3);
     expect(sources.length).toBeGreaterThan(10);
     const maxDrift = { multiple: 3 * spacing, single: 6 * spacing };
@@ -130,22 +134,39 @@ describe('flow on the cantilever', () => {
       const g = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
       for (const source of sources) {
         const routed = routeFrom(g, source);
+        expect(routed.leaving).toBeCloseTo(1, 12);
         let total = 0;
         let meanZ = 0;
-        const pools: number[] = [];
-        routed.pooled.forEach((water, i) => {
-          if (water === 0) return;
-          pools.push(i);
-          total += water;
-          meanZ += water * z(i);
-        });
-        expect(total).toBeCloseTo(1, 12);
-        for (const i of pools) {
-          expect(isInclineTop(i)).toBe(true);
-          expect(alongSlope(i)).toBeGreaterThan(1 - 2 * spacing);
+        for (let i = 0; i < surfels.count; i++) {
+          if (g.fate[i] !== SurfelFate.dripOffMesh || routed.accumulated[i] === 0) continue;
+          total += routed.accumulated[i];
+          meanZ += routed.accumulated[i] * z(i);
         }
+        expect(total).toBeCloseTo(1, 12);
         expect(Math.abs(meanZ / total - z(source))).toBeLessThan(maxDrift[routing]);
-        if (routing === 'single') expect(pools.length).toBe(1);
+      }
+    }
+  });
+
+  it('wraps water round the incline\'s sharp lower edge instead of pooling there', () => {
+    const routed = routeRain(graph, uniformRain(surfels.normals, surfels.areas));
+    let inclineRain = 0;
+    let inclinePooled = 0;
+    for (let i = 0; i < surfels.count; i++) {
+      if (x(i) < incline.center[0] - 1.5) continue;
+      inclineRain += uniformRain(surfels.normals, surfels.areas)[i];
+      inclinePooled += routed.pooled[i];
+    }
+    expect(inclineRain).toBeGreaterThan(0);
+    expect(inclinePooled).toBe(0);
+  });
+
+  it('never passes water through the incline from its top to its underside', () => {
+    const interior = surfelsWhere((i) => isInclineTop(i) && Math.abs(alongSlope(i)) < 1 - 2 * spacing && Math.abs(z(i)) < 0.5 - 2 * spacing);
+    expect(interior.length).toBeGreaterThan(200);
+    for (const i of interior) {
+      for (let k = surface.flowOffsets[i]; k < surface.flowOffsets[i + 1]; k++) {
+        expect(isInclineUnderside(surface.flowIndices[k])).toBe(false);
       }
     }
   });
@@ -187,23 +208,23 @@ describe('flow on the cantilever', () => {
     expectToFlowAlong(clinging, underside.filter((i) => alongSlope(i) < 1 - 2 * spacing), downslope);
   });
 
-  it('runs water straight down the post\'s vertical sides, and keeps it at the foot', () => {
+  it('runs water straight down the post\'s vertical sides and out onto the plinth', () => {
     const sides = surfelsWhere(isPostSide);
-    expectToFlowAlong(graph, sides.filter((i) => y(i) > plinthTop + spacing), [0, -1, 0]);
-    // Nothing crosses the junction with the slab or the plinth.
-    for (const i of sides) {
-      for (let k = graph.offsets[i]; k < graph.offsets[i + 1]; k++) expect(isPostSide(graph.targets[k])).toBe(true);
-    }
+    expectToFlowAlong(graph, sides.filter((i) => y(i) > plinthTop + 2 * spacing), [0, -1, 0]);
 
-    // Water from just under the slab runs to the post's foot and stays there.
+    // Water from just under the slab runs down the post, crosses the crease
+    // at its foot and pools on the plinth beside it.
     const source = sides.reduce((best, i) => (y(i) > y(best) ? i : best));
     expect(y(source)).toBeGreaterThan(slabBottom - spacing);
     const routed = routeFrom(graph, source);
+    let pooledOnPlinth = 0;
     routed.pooled.forEach((water, i) => {
       if (water === 0) return;
-      expect(isPostSide(i)).toBe(true);
-      expect(y(i)).toBeLessThan(plinthTop + 2 * spacing);
+      expect(isPlinthTop(i)).toBe(true);
+      expect(Math.max(Math.abs(x(i)), Math.abs(z(i)))).toBeLessThan(postHalf + 2 * spacing);
+      pooledOnPlinth += water;
     });
+    expect(pooledOnPlinth).toBeCloseTo(1, 12);
   });
 
   it('pools on faces that look straight up', () => {

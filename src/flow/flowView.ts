@@ -37,7 +37,10 @@ export async function loadFlowView(cache: Cache): Promise<FlowView | null> {
     cache.load(flowQuantityNames.dripLanding, 'int32'),
   ]);
   const count = cache.manifest.surfelCount;
-  const surface = prepareFlowSurface({ count, positions, normals, neighbourOffsets, neighbourIndices, dripLanding });
+  const surface = prepareFlowSurface({
+    count, positions, normals, neighbourOffsets, neighbourIndices, dripLanding,
+    neighbourRadius: cache.manifest.neighbourRadius,
+  });
   const rain = uniformRain(normals, areas);
   const settings: FlowSettings = { ...defaultFlowOptions };
   let graph: FlowGraph;

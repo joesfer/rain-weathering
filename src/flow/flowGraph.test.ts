@@ -52,8 +52,9 @@ describe('buildFlowGraph', () => {
     }
   });
 
-  it('runs water off a face that looks straight down when nothing drips', () => {
-    // A ceiling has no downhill direction; without dripping, its water stays.
+  it('drips water off a flat ceiling even when the threshold lets overhangs hold it', () => {
+    // A ceiling has no downhill direction and nowhere lower to go, and nothing
+    // holds water against it: every surfel is a low point facing down.
     const spacing = 0.1;
     const surfels = sampleSurfels(floor(1, 1), { spacing, seed: 2 });
     for (let i = 0; i < surfels.count; i++) surfels.normals.set([0, -1, 0], 3 * i);
@@ -67,7 +68,7 @@ describe('buildFlowGraph', () => {
       dripLanding: new Int32Array(surfels.count).fill(NO_LANDING),
     });
     const graph = buildFlowGraph(surface, { routing: 'multiple', dripThresholdDegrees: 90 });
-    expect(graph.fate.every((fate) => fate === SurfelFate.pool)).toBe(true);
+    expect(graph.fate.every((fate) => fate === SurfelFate.dripOffMesh)).toBe(true);
     expect(buildFlowGraph(surface, { routing: 'multiple', dripThresholdDegrees: 89 }).fate.every((fate) => fate === SurfelFate.dripOffMesh)).toBe(true);
   });
 });
