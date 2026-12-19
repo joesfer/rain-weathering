@@ -1,18 +1,39 @@
 import { surfelQuantityNames as q } from '../cache/format.ts';
 import type { Cache } from '../cache/readCache.ts';
 import { loadRainAttributes } from '../rain/rainAttributes.ts';
-import { colourDirections, colourScalars } from './colourRamp.ts';
+import { directionMapping, linearMapping, type MappedValues } from './colourMapping.ts';
 
-/** A per-surfel quantity the page can colour surfels by. */
+/** A per-surfel quantity the page can show. */
 export interface SurfelAttribute {
   readonly label: string;
-  /** One RGB colour per surfel, components in [0, 1]. */
-  colours(): Float32Array;
+  /** The quantity's current values and their colour mapping. */
+  values(): MappedValues;
+}
+
+/**
+ * An attribute for a fixed scalar per surfel, spanning the ramp from its
+ * smallest value to its largest. Values given as a function are computed
+ * the first time they are shown.
+ */
+export function scalarAttribute(label: string, source: Float32Array | (() => Float32Array)): SurfelAttribute {
+  let mapped: MappedValues | undefined;
+  return {
+    label,
+    values() {
+      if (!mapped) {
+        const values = typeof source === 'function' ? source() : source;
+        mapped = { values, mapping: linearMapping(values) };
+      }
+      return mapped;
+    },
+  };
 }
 
 export interface LoadedSurfels {
   readonly count: number;
   readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly areas: Float32Array;
   readonly attributes: ReadonlyMap<string, SurfelAttribute>;
 }
 
@@ -31,11 +52,11 @@ export async function loadSurfels(cache: Cache): Promise<LoadedSurfels> {
   for (let i = 0; i < count; i++) heights[i] = positions[3 * i + 1];
 
   const attributes = new Map<string, SurfelAttribute>([
-    ['normal', { label: 'Normal', colours: () => colourDirections(normals) }],
-    ['area', { label: 'Area', colours: () => colourScalars(areas) }],
-    ['neighbours', { label: 'Neighbour count', colours: () => colourScalars(neighbourCounts) }],
-    ['height', { label: 'Height', colours: () => colourScalars(heights) }],
+    ['normal', { label: 'Normal', values: () => ({ values: normals, mapping: directionMapping }) }],
+    ['area', scalarAttribute('Area', areas)],
+    ['neighbours', scalarAttribute('Neighbour count', neighbourCounts)],
+    ['height', scalarAttribute('Height', heights)],
     ...await loadRainAttributes(cache),
   ]);
-  return { count, positions, attributes };
+  return { count, positions, normals, areas, attributes };
 }

@@ -1,0 +1,171 @@
+/**
+ * The page's controls, built for a phone: one bar along the bottom with the
+ * quantity picker and a button that opens a panel holding everything else.
+ */
+
+export interface Choice {
+  readonly value: string;
+  readonly label: string;
+}
+
+export interface ControlsOptions {
+  readonly modes: readonly Choice[];
+  readonly mode: string;
+  readonly debugViews: readonly Choice[];
+  readonly debugView: string;
+  readonly quantities: readonly Choice[];
+  readonly quantity: string;
+  readonly caches: readonly string[];
+  readonly cache: string;
+  readonly radiusInSpacings: number;
+  /** Present when the cache has flow. */
+  readonly flow?: { readonly routing: string; readonly dripThresholdDegrees: number };
+}
+
+export interface ControlsHandlers {
+  mode(value: string): void;
+  /** Choosing a debug view also switches to Debug mode. */
+  debugView(value: string): void;
+  quantity(value: string): void;
+  radius(inSpacings: number): void;
+  routing(mode: string): void;
+  dripThreshold(degrees: number): void;
+  view(name: FixedView): void;
+  cache(name: string): void;
+  savePng(): void;
+}
+
+export type FixedView = 'front' | 'side' | 'threeQuarter';
+
+export interface Controls {
+  /** Shows `value` as the chosen mode, without calling the handler. */
+  setMode(value: string): void;
+  /** Replaces the status lines at the foot of the panel. */
+  setStatus(lines: readonly string[]): void;
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function select(choices: readonly Choice[], value: string, onChange: (value: string) => void): HTMLSelectElement {
+  const s = element('select');
+  for (const choice of choices) {
+    const option = element('option', undefined, choice.label);
+    option.value = choice.value;
+    s.append(option);
+  }
+  s.value = value;
+  s.addEventListener('change', () => onChange(s.value));
+  return s;
+}
+
+/** A labelled slider that reports its value when released. */
+function slider(
+  label: (value: number) => string,
+  range: { min: number; max: number; step: number; value: number },
+  onChange: (value: number) => void,
+): HTMLElement {
+  const row = element('label', 'slider');
+  const caption = element('span', undefined, label(range.value));
+  const input = element('input');
+  Object.assign(input, { type: 'range', min: String(range.min), max: String(range.max), step: String(range.step), value: String(range.value) });
+  input.addEventListener('input', () => { caption.textContent = label(Number(input.value)); });
+  input.addEventListener('change', () => onChange(Number(input.value)));
+  row.append(caption, input);
+  return row;
+}
+
+function section(title: string, ...children: HTMLElement[]): HTMLElement {
+  const s = element('section');
+  s.append(element('h2', undefined, title), ...children);
+  return s;
+}
+
+function button(text: string, onClick: () => void): HTMLButtonElement {
+  const b = element('button', undefined, text);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+export function createControls(root: HTMLElement, options: ControlsOptions, on: ControlsHandlers, spacing: number): Controls {
+  const panel = element('div', 'panel');
+  panel.hidden = true;
+  const bar = element('div', 'bar');
+
+  const segments = element('div', 'segments');
+  const modeButtons = options.modes.map((choice) => {
+    const b = button(choice.label, () => {
+      setMode(choice.value);
+      on.mode(choice.value);
+    });
+    b.dataset.value = choice.value;
+    return b;
+  });
+  const setMode = (value: string) => {
+    for (const b of modeButtons) b.classList.toggle('active', b.dataset.value === value);
+  };
+  setMode(options.mode);
+  segments.append(...modeButtons);
+
+  const quantity = select(options.quantities, options.quantity, on.quantity);
+  quantity.className = 'quantity';
+  quantity.setAttribute('aria-label', 'Quantity shown');
+  const more = button('More', () => {
+    panel.hidden = !panel.hidden;
+    more.classList.toggle('active', !panel.hidden);
+  });
+  bar.append(segments, quantity, more);
+
+  panel.append(section('Debug view', select(options.debugViews, options.debugView, on.debugView)));
+
+  panel.append(section('Field',
+    slider(
+      (r) => `Kernel radius: ${r.toFixed(2)} spacings (${(r * spacing).toPrecision(3)})`,
+      { min: 1, max: 4, step: 0.25, value: options.radiusInSpacings },
+      on.radius,
+    ),
+  ));
+
+  if (options.flow) {
+    panel.append(section('Flow',
+      select([
+        { value: 'multiple', label: 'Multiple directions (film)' },
+        { value: 'single', label: 'Single direction (threads)' },
+      ], options.flow.routing, on.routing),
+      slider(
+        (d) => `Drip below horizontal: ${d}°`,
+        { min: 0, max: 90, step: 1, value: options.flow.dripThresholdDegrees },
+        on.dripThreshold,
+      ),
+    ));
+  }
+
+  const views = element('div', 'buttons');
+  views.append(
+    button('Front', () => on.view('front')),
+    button('Side', () => on.view('side')),
+    button('Three-quarter', () => on.view('threeQuarter')),
+  );
+  panel.append(section('View', views));
+
+  panel.append(section('Cache', select(options.caches.map((c) => ({ value: c, label: c })), options.cache, on.cache)));
+  const save = element('div', 'buttons');
+  save.append(button('Save PNG', on.savePng));
+  panel.append(save);
+
+  const status = element('div', 'status');
+  panel.append(status);
+  root.append(panel, bar);
+
+  return {
+    setMode,
+    setStatus(lines) {
+      status.replaceChildren(...lines.map((line) => element('div', undefined, line)));
+    },
+  };
+}
