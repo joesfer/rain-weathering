@@ -19,7 +19,12 @@ npm run dev                                         # then open the printed URL
 npm test
 ```
 
-`npm run dev` listens on all interfaces, so a phone on the same network can open the page.
+`npm run dev` listens on all interfaces, so a phone on the same network can open the page. WebGPU only runs on secure pages, so serve it to a phone over HTTPS with Tailscale:
+
+```sh
+tailscale serve --bg 5173    # then open https://<machine>.<tailnet>.ts.net on the phone
+tailscale serve --bg off     # stop serving
+```
 
 ### The Happy Buddha
 
