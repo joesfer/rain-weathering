@@ -14,6 +14,7 @@ The work is split in two:
 ```sh
 npm install
 npm run precompute -- cantilever --spacing 0.05   # synthetic test scene
+# optional: --seed <n> --visibility-rays <n> --rain-rays <n>
 npm run dev                                         # then open the printed URL
 npm test
 ```
@@ -88,10 +89,10 @@ On a million-triangle mesh it casts about 250,000 incoherent rays a second on on
 
 `src/rain/` gathers both from the surfels: each ray starts at a surfel, 0.01 spacings off the surface, and asks whether the way out to the sky is clear. Every surfel is evaluated directly, however small or steep. Splash isn't modelled.
 
-**Sky visibility** is the sky view factor: the cosine-weighted fraction of the hemisphere about the surfel's normal that is open sky. Directions below the horizon look at the ground and never count. An open horizontal surface scores 1, an open vertical wall 0.5, a downward-facing surface 0. Drying speed depends on it. 64 rays per surfel.
+**Sky visibility** is the sky view factor: the cosine-weighted fraction of the hemisphere about the surfel's normal that is open sky. Directions below the horizon look at the ground and never count. An open horizontal surface scores 1, an open vertical wall 0.5, a downward-facing surface 0. Drying speed depends on it. 16 rays per surfel by default, set with `--visibility-rays`.
 
 **Rain flux** is the rain per unit area for each of 16 wind directions, per unit of rain intensity measured across the rain. Wind direction *k* blows towards azimuth *k* × 22.5°, measured in the horizontal plane from +x towards +z, and tilts the falling rain 30° from vertical towards it. A surfel with normal *n* receives max(0, −*d*·*n*) from rain falling along *d* if the ray from it along −*d* escapes, averaged over 32 directions *d* in a 10° cone that models the rain's spread.
 
 `src/rain/windDirections.ts` makes a rain event with any wind direction from the two nearest precomputed ones, weighted by angular distance.
 
-Direction sets are stratified (Hammersley points, shifted per surfel by a seeded random offset), so they cover each hemisphere or cone evenly without every surfel sharing the same directions. Directions that can't reach the sky (below the horizon, or rain arriving behind the surface) are never cast, which leaves about 290 rays per surfel: some six minutes for 300,000 surfels at 250,000 rays a second.
+Direction sets are stratified (Hammersley points, shifted per surfel by a seeded random offset), so they cover each hemisphere or cone evenly without every surfel sharing the same directions. Rain uses 32 rays per surfel per wind direction by default, set with `--rain-rays`. Both counts are recorded in the manifest's `rain` section. Directions that can't reach the sky (below the horizon, or rain arriving behind the surface) are never cast, which leaves about 260 rays per surfel with the defaults: some five minutes for 300,000 surfels at 250,000 rays a second.
