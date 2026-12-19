@@ -10,6 +10,7 @@ import { basename, extname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { cacheFolderName } from '../cache/format.ts';
 import { writeCache, writeCacheIndex } from '../cache/writeCache.ts';
+import { precomputeDripLandings } from '../flow/dripLanding.ts';
 import { createCantilever } from '../mesh/cantilever.ts';
 import { parsePly } from '../mesh/loadPly.ts';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
@@ -43,8 +44,9 @@ async function main(): Promise<void> {
   const started = performance.now();
   const { name, mesh } = await loadMesh(source);
   const contents = precomputeSurfels(mesh, { meshName: name, meshSource: source, spacing, seed });
+  const quantities = { ...contents.quantities, ...precomputeDripLandings(mesh, contents) };
   const folder = join(CACHE_ROOT, cacheFolderName(name, spacing));
-  await writeCache(folder, contents.manifest, contents.quantities);
+  await writeCache(folder, contents.manifest, quantities);
   await writeCacheIndex(CACHE_ROOT);
 
   const seconds = ((performance.now() - started) / 1000).toFixed(1);

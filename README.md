@@ -54,6 +54,7 @@ Two points are on the **same side** of the surface when their normals are within
 | `surfelAreas` | float32 | 1 per surfel |
 | `neighbourOffsets` | uint32 | surfel count + 1 |
 | `neighbourIndices` | uint32 | surfel *i*'s neighbours are entries `neighbourOffsets[i]` to `neighbourOffsets[i + 1]` |
+| `dripLanding` | int32 | 1 per surfel: the surfel a drop falling straight down from it lands on; −1 where it leaves the mesh or the surfel faces up |
 
 `manifest.json` records the mesh, spacing, seed, neighbour radius, surfel count, and each quantity's file, type, components and length. Any other implementation of the precompute must write the same format; `src/cache/format.ts` is its definition.
 
