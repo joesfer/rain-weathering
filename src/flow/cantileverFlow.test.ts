@@ -227,10 +227,20 @@ describe('flow on the cantilever', () => {
     expect(pooledOnPlinth).toBeCloseTo(1, 12);
   });
 
-  it('pools on faces that look straight up', () => {
+  it('pools inside faces that look straight up, and drains their rims over the edge', () => {
     const flat = surfelsWhere((i) => surfels.normals[3 * i + 1] > 0.9999);
-    expect(flat.length).toBeGreaterThan(1000);
-    for (const i of flat) expect(graph.fate[i]).toBe(SurfelFate.pool);
+    const reach = (i: number) => Math.max(Math.abs(x(i)), Math.abs(z(i)));
+    const slabHalf = slab.size[0] / 2;
+    const plinthHalf = plinth.size[0] / 2;
+    // Two spacings in from every edge, the faces are level: nowhere is lower.
+    const interior = flat.filter((i) => (Math.abs(y(i) - plinthTop) < 1e-5 && reach(i) < plinthHalf - 2 * spacing)
+      || (y(i) > slabBottom && reach(i) < slabHalf - 2 * spacing));
+    expect(interior.length).toBeGreaterThan(1000);
+    for (const i of interior) expect(graph.fate[i]).toBe(SurfelFate.pool);
+    // At the rim, the face beyond the edge is lower.
+    const rim = flat.filter((i) => y(i) > slabBottom && reach(i) > slabHalf - 0.2 * spacing);
+    expect(rim.length).toBeGreaterThan(10);
+    for (const i of rim) expect(graph.fate[i]).toBe(SurfelFate.flow);
   });
 
   it('conserves water: rain in equals water pooled plus water leaving the mesh', () => {

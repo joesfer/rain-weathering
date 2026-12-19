@@ -43,11 +43,11 @@ export const defaultFlowOptions: FlowOptions = {
 
 /**
  * A surfel tilted less than this many degrees from facing straight up has no
- * downhill direction worth following: its water stays and evaporates. One
- * degree absorbs normal noise on flat faces while letting water run off any
- * slope that is visibly tilted.
+ * downhill direction worth following, so its water goes to lower neighbours
+ * by the slope of the chord to each instead. It pools only if none is lower.
+ * One degree absorbs normal noise on flat faces.
  */
-export const POOL_MAX_TILT_DEGREES = 1;
+export const NEAR_FLAT_MAX_TILT_DEGREES = 1;
 
 /**
  * Exponent on each edge's alignment with the downhill direction, from
@@ -184,7 +184,10 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  *
  * For each surfel:
  * - Steeply downward-facing: drips to its landing surfel, or off the mesh.
- * - Almost facing up: pools.
+ * - Almost facing up: no reliable downhill direction, so water goes to lower
+ *   neighbours by chord slope, and pools only where none is lower. On a
+ *   curved surface, a surfel whose normal happens to pass through vertical
+ *   mid-slope is no sink.
  * - Otherwise its downhill direction is gravity projected onto its tangent
  *   plane. Each neighbour later in the sweep order is weighted by the cosine
  *   of the angle between the downhill direction and the edge projected onto
@@ -209,7 +212,7 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
 export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defaultFlowOptions): FlowGraph {
   const { count, positions: p, normals: n, neighbourOffsets, neighbourIndices, flowOffsets, flowIndices, dripLanding, rank } = surface;
   const minDripDepth = Math.sin((options.dripThresholdDegrees * Math.PI) / 180);
-  const minPoolUp = Math.cos((POOL_MAX_TILT_DEGREES * Math.PI) / 180);
+  const minNearFlatUp = Math.cos((NEAR_FLAT_MAX_TILT_DEGREES * Math.PI) / 180);
   const single = options.routing === 'single';
 
   const fate = new Uint8Array(count);
@@ -302,10 +305,12 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
     }
 
     fate[i] = SurfelFate.pool;
-    if (ny <= minPoolUp) {
-      // A surfel facing straight down has no downhill direction, and falls
-      // back to chord slopes.
-      downhillDirection(n, i, downhill);
+    {
+      // A surfel facing straight up or down has no downhill direction, and
+      // falls back to chord slopes; so does one almost facing up, where the
+      // direction is noise.
+      if (ny > minNearFlatUp) downhill.fill(0);
+      else downhillDirection(n, i, downhill);
 
       // Neighbours on the surfel's own side of the surface first. Only a
       // surfel with nowhere downhill on its own side crosses a crease, so
