@@ -23,7 +23,7 @@ npm test
 
 ```sh
 tailscale serve --bg 5173    # then open https://<machine>.<tailnet>.ts.net on the phone
-tailscale serve --bg off     # stop serving
+tailscale serve reset        # stop serving
 ```
 
 ### The Happy Buddha
