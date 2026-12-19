@@ -20,6 +20,10 @@ export async function loadRainAttributes(cache: Cache): Promise<Array<[string, S
   const attributes: Array<[string, SurfelAttribute]> = [
     ['skyVisibility', { label: 'Sky visibility', colours: () => colourScalars(visibility) }],
   ];
+  if (cache.has(r.calmRainFlux)) {
+    const calm = await cache.load(r.calmRainFlux, 'float32');
+    attributes.push(['calmRainFlux', { label: 'Rain, no wind', colours: () => colourScalars(calm) }]);
+  }
   rain.windAzimuthsDegrees.forEach((azimuth, k) => {
     attributes.push([`rainFlux${k}`, {
       label: `Rain, wind towards ${azimuth}°`,

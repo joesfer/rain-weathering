@@ -78,6 +78,13 @@ export function gatherRain(caster: RayCaster, surfels: SurfelPoints, options: Ra
     coneHalfAngleDegrees: manifest.coneHalfAngleDegrees,
     raysPerDirection: manifest.raysPerRainDirection,
   }, random);
+  // Rain with no wind falls straight down. No blend of tilted directions
+  // reproduces it: a deep vertical recess stays dry under every tilt.
+  const calm = gatherRainFlux(caster, surfels, options.spacing, {
+    rainDirections: [[0, -1, 0]],
+    coneHalfAngleDegrees: manifest.coneHalfAngleDegrees,
+    raysPerDirection: manifest.raysPerRainDirection,
+  }, random);
 
   return {
     manifest,
@@ -92,8 +99,13 @@ export function gatherRain(caster: RayCaster, surfels: SurfelPoints, options: Ra
         components: manifest.windAzimuthsDegrees.length,
         description: 'Rain per unit area per unit intensity, for each wind direction in manifest.rain.',
       },
+      [r.calmRainFlux]: {
+        data: calm.values,
+        components: 1,
+        description: 'Rain per unit area per unit intensity with no wind, falling straight down within the same cone.',
+      },
     },
-    raysCast: visibility.raysCast + flux.raysCast,
+    raysCast: visibility.raysCast + flux.raysCast + calm.raysCast,
   };
 }
 

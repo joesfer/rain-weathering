@@ -4,4 +4,6 @@ export const rainQuantityNames = {
   skyVisibility: 'skyVisibility',
   /** float32, one per wind direction per surfel, surfel after surfel: rain per unit area per unit intensity. */
   rainFlux: 'rainFlux',
+  /** float32, 1 per surfel: rain per unit area per unit intensity when it falls straight down, with no wind. */
+  calmRainFlux: 'calmRainFlux',
 } as const;

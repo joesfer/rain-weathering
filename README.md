@@ -57,6 +57,7 @@ Two points are on the **same side** of the surface when their normals are within
 | `neighbourIndices` | uint32 | surfel *i*'s neighbours are entries `neighbourOffsets[i]` to `neighbourOffsets[i + 1]` |
 | `skyVisibility` | float32 | 1 per surfel |
 | `rainFlux` | float32 | 16 per surfel, one per wind direction |
+| `calmRainFlux` | float32 | 1 per surfel: rain falling straight down, with no wind |
 | `dripLanding` | int32 | 1 per surfel: the surfel a drop falling straight down from it lands on; −1 where it leaves the mesh or the surfel faces up |
 
 `manifest.json` records the mesh, spacing, seed, neighbour radius, surfel count, and each quantity's file, type, components and length. Its `rain` section records the wind directions and ray counts behind `skyVisibility` and `rainFlux`. Any other implementation of the precompute must write the same format; `src/cache/format.ts` is its definition.
@@ -77,7 +78,7 @@ The **sweep order** runs from the highest surfel down. Surfels at equal heights,
 
 ## The page
 
-`index.html` with `src/viewer/main.ts` draws a cache's surfels as points over the mesh, coloured by normal, area, neighbour count, height, sky visibility, or rain flux for one wind direction. URL parameters: `cache` (a folder name from `index.json`) and `attribute`.
+`index.html` with `src/viewer/main.ts` draws a cache's surfels as points over the mesh, coloured by normal, area, neighbour count, height, sky visibility, calm rain, or rain flux for one wind direction. URL parameters: `cache` (a folder name from `index.json`) and `attribute`.
 
 The page also routes uniform rain over the surfels (`src/flow/flowView.ts`) and can colour them by accumulated flow (`attribute=flow`, on a log scale over six decades) or drip points (`attribute=drips`: drip sources whose drops land on the mesh, those whose drops leave it, and landing surfels). The Flow controls choose the routing mode and the drip threshold, and rebuild the flow graph.
 
@@ -93,7 +94,7 @@ On a million-triangle mesh it casts about 250,000 incoherent rays a second on on
 
 **Sky visibility** is the sky view factor: the cosine-weighted fraction of the hemisphere about the surfel's normal that is open sky. Directions below the horizon look at the ground and never count. An open horizontal surface scores 1, an open vertical wall 0.5, a downward-facing surface 0. Drying speed depends on it. 16 rays per surfel by default, set with `--visibility-rays`.
 
-**Rain flux** is the rain per unit area for each of 16 wind directions, per unit of rain intensity measured across the rain. Wind direction *k* blows towards azimuth *k* × 22.5°, measured in the horizontal plane from +x towards +z, and tilts the falling rain 30° from vertical towards it. A surfel with normal *n* receives max(0, −*d*·*n*) from rain falling along *d* if the ray from it along −*d* escapes, averaged over 32 directions *d* in a 10° cone that models the rain's spread.
+**Rain flux** is the rain per unit area for each of 16 wind directions, per unit of rain intensity measured across the rain. Wind direction *k* blows towards azimuth *k* × 22.5°, measured in the horizontal plane from +x towards +z, and tilts the falling rain 30° from vertical towards it. A surfel with normal *n* receives max(0, −*d*·*n*) from rain falling along *d* if the ray from it along −*d* escapes, averaged over 32 directions *d* in a 10° cone that models the rain's spread. **Calm rain** is the same quantity for rain falling straight down with no wind, gathered separately because no blend of tilted directions reproduces it: a deep vertical recess stays dry under every tilt.
 
 `src/rain/windDirections.ts` makes a rain event with any wind direction from the two nearest precomputed ones, weighted by angular distance.
 
