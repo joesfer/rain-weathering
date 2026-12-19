@@ -3,6 +3,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
 
 export interface RayHit {
+  /** Index of the hit triangle in the mesh's own triangle order. */
   readonly triangle: number;
   readonly distance: number;
   readonly point: readonly [number, number, number];
@@ -22,10 +23,11 @@ export class RayCaster {
 
   constructor(mesh: TriangleMesh) {
     const geometry = new BufferGeometry();
-    // The BVH reorders the index buffer, so give it a copy.
     geometry.setAttribute('position', new BufferAttribute(mesh.positions, 3));
-    geometry.setIndex(new BufferAttribute(new Uint32Array(mesh.indices), 1));
-    this.bvh = new MeshBVH(geometry);
+    geometry.setIndex(new BufferAttribute(mesh.indices, 1));
+    // Indirect mode sorts its own list of triangles and leaves the index
+    // buffer alone, so a hit's triangle index is the mesh's own.
+    this.bvh = new MeshBVH(geometry, { indirect: true });
   }
 
   /** The nearest hit along a unit direction, or null if the ray escapes. */

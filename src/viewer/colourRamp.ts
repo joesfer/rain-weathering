@@ -40,3 +40,20 @@ export function colourDirections(vectors: Float32Array): Float32Array {
   for (let i = 0; i < vectors.length; i++) colours[i] = 0.5 * vectors[i] + 0.5;
   return colours;
 }
+
+/**
+ * Colours non-negative values on a log scale, for quantities spanning orders
+ * of magnitude: the largest maps to 1, and anything `decades` powers of ten
+ * below it, or zero, maps to 0.
+ */
+export function colourLogScalars(values: ArrayLike<number>, decades = 6): Float32Array {
+  let max = 0;
+  for (let i = 0; i < values.length; i++) max = Math.max(max, values[i]);
+  const top = Math.log10(max > 0 ? max : 1);
+  const colours = new Float32Array(3 * values.length);
+  for (let i = 0; i < values.length; i++) {
+    const t = values[i] > 0 ? 1 + (Math.log10(values[i]) - top) / decades : 0;
+    viridis(t, colours, 3 * i);
+  }
+  return colours;
+}

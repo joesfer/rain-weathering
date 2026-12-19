@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
+import { loadFlowView } from '../flow/flowView.ts';
 import { loadSurfels } from './surfelAttributes.ts';
 
 const params = new URLSearchParams(location.search);
@@ -52,6 +53,8 @@ async function main(): Promise<void> {
   const cacheName = params.get('cache') ?? available[0];
   const cache = await openCache((file) => fetchBytes(`cache/${cacheName}/${file}`));
   const surfels = await loadSurfels(cache);
+  const flow = await loadFlowView(cache);
+  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
 
   const meshGeometry = new THREE.BufferGeometry();
   meshGeometry.setAttribute('position', new THREE.BufferAttribute(await cache.load(q.meshPositions, 'float32'), 3));
@@ -79,10 +82,10 @@ async function main(): Promise<void> {
     pointSize: 3,
     showMesh: true,
   };
-  if (!surfels.attributes.has(settings.attribute)) settings.attribute = 'normal';
+  if (!attributes.has(settings.attribute)) settings.attribute = 'normal';
 
   const applyAttribute = () => {
-    const attribute = surfels.attributes.get(settings.attribute)!;
+    const attribute = attributes.get(settings.attribute)!;
     pointGeometry.setAttribute('color', new THREE.BufferAttribute(attribute.colours(), 3));
     render();
   };
@@ -102,7 +105,7 @@ async function main(): Promise<void> {
     params.set('cache', name);
     location.search = params.toString();
   });
-  const labels = Object.fromEntries([...surfels.attributes].map(([key, a]) => [a.label, key]));
+  const labels = Object.fromEntries([...attributes].map(([key, a]) => [a.label, key]));
   gui.add(settings, 'attribute', labels).name('Colour by').onChange(applyAttribute);
   gui.add(settings, 'pointSize', 1, 12, 1).name('Point size').onChange((size: number) => {
     pointMaterial.size = size;
@@ -112,9 +115,24 @@ async function main(): Promise<void> {
     mesh.visible = show;
     render();
   });
+  const describe = () => {
+    status.textContent = `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${cache.manifest.spacing}`
+      + (flow ? `; ${flow.summary()}` : '');
+  };
+  if (flow) {
+    const reroute = () => {
+      flow.update();
+      applyAttribute();
+      describe();
+    };
+    const folder = gui.addFolder('Flow');
+    folder.add(flow.settings, 'routing', { 'Multiple directions (film)': 'multiple', 'Single direction (threads)': 'single' })
+      .name('Routing').onChange(reroute);
+    folder.add(flow.settings, 'dripThresholdDegrees', 0, 90, 1).name('Drip below horizontal (°)').onFinishChange(reroute);
+  }
   if (window.innerWidth < 700) gui.close();
 
-  status.textContent = `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${cache.manifest.spacing}`;
+  describe();
   render();
 }
 

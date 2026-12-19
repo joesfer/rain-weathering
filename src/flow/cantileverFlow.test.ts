@@ -1,0 +1,254 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { cantileverDimensions, createCantilever } from '../mesh/cantilever.ts';
+import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
+import { sampleSurfels } from '../surfels/sampling.ts';
+import type { Surfels } from '../surfels/surfels.ts';
+import { findDripLandings, NO_LANDING } from './dripLanding.ts';
+import { buildFlowGraph, prepareFlowSurface, SurfelFate, type FlowGraph, type FlowOptions, type FlowSurface } from './flowGraph.ts';
+import { routeRain, uniformRain } from './routing.ts';
+
+const spacing = 0.05;
+const { plinth, post, slab, incline } = cantileverDimensions;
+const plinthTop = plinth.center[1] + plinth.size[1] / 2;
+const slabBottom = slab.center[1] - slab.size[1] / 2;
+const postHalf = post.size[0] / 2;
+const angle = (incline.angleDegrees * Math.PI) / 180;
+/** Down the incline's slope, which descends towards +x. */
+const downslope = [Math.cos(angle), -Math.sin(angle), 0];
+const inclineUp = [Math.sin(angle), Math.cos(angle), 0];
+
+let surfels: Surfels;
+let landing: Int32Array;
+let surface: FlowSurface;
+let graph: FlowGraph;
+
+beforeAll(() => {
+  const mesh = createCantilever();
+  surfels = sampleSurfels(mesh, { spacing, seed: 1 });
+  const neighbours = buildNeighbourGraph(surfels, NEIGHBOUR_RADIUS_IN_SPACINGS * spacing);
+  landing = findDripLandings(mesh, surfels, spacing);
+  surface = prepareFlowSurface({
+    count: surfels.count,
+    positions: surfels.positions,
+    normals: surfels.normals,
+    neighbourOffsets: neighbours.offsets,
+    neighbourIndices: neighbours.indices,
+    dripLanding: landing,
+  });
+  graph = buildFlowGraph(surface);
+});
+
+const x = (i: number) => surfels.positions[3 * i];
+const y = (i: number) => surfels.positions[3 * i + 1];
+const z = (i: number) => surfels.positions[3 * i + 2];
+const normalDot = (i: number, v: readonly number[]) =>
+  surfels.normals[3 * i] * v[0] + surfels.normals[3 * i + 1] * v[1] + surfels.normals[3 * i + 2] * v[2];
+
+function surfelsWhere(test: (i: number) => boolean): number[] {
+  const found: number[] = [];
+  for (let i = 0; i < surfels.count; i++) if (test(i)) found.push(i);
+  return found;
+}
+
+const isInclineTop = (i: number) => normalDot(i, inclineUp) > 0.9999;
+const isInclineUnderside = (i: number) => normalDot(i, inclineUp) < -0.9999;
+/** Distance down the incline's slope from its centre; the top's edges are at ±1. */
+const alongSlope = (i: number) => (x(i) - incline.center[0]) * downslope[0] + (y(i) - incline.center[1]) * downslope[1];
+const isSlabUnderside = (i: number) => Math.abs(y(i) - slabBottom) < 1e-5 && surfels.normals[3 * i + 1] < -0.9999;
+const isPlinthTop = (i: number) => Math.abs(y(i) - plinthTop) < 1e-5 && surfels.normals[3 * i + 1] > 0.9999;
+const isPostSide = (i: number) => Math.abs(surfels.normals[3 * i + 1]) < 1e-5
+  && Math.abs(x(i)) <= postHalf + 1e-5 && Math.abs(z(i)) <= postHalf + 1e-5 && y(i) > plinthTop && y(i) < slabBottom;
+
+/** Water arriving from one unit of rain on a single surfel. */
+function routeFrom(g: FlowGraph, source: number) {
+  const rain = new Float64Array(surfels.count);
+  rain[source] = 1;
+  return routeRain(g, rain);
+}
+
+/**
+ * Every surfel passes its water on, every edge has a component along
+ * `direction`, and on average water leaves each surfel close to it. Single
+ * surfels near an edge of a face, with lopsided neighbours, deviate more.
+ */
+function expectToFlowAlong(g: FlowGraph, which: readonly number[], direction: readonly number[]): void {
+  expect(which.length).toBeGreaterThan(50);
+  let alignment = 0;
+  for (const i of which) {
+    expect(g.fate[i]).toBe(SurfelFate.flow);
+    for (let k = g.offsets[i]; k < g.offsets[i + 1]; k++) {
+      const j = g.targets[k];
+      expect((x(j) - x(i)) * direction[0] + (y(j) - y(i)) * direction[1] + (z(j) - z(i)) * direction[2]).toBeGreaterThan(0);
+    }
+    const d = meanOutflowDirection(g, i);
+    alignment += d[0] * direction[0] + d[1] * direction[1] + d[2] * direction[2];
+  }
+  expect(alignment / which.length).toBeGreaterThan(0.95);
+}
+
+/** The edge-weighted mean direction water leaves surfel i in, normalised. */
+function meanOutflowDirection(g: FlowGraph, i: number): number[] {
+  const d = [0, 0, 0];
+  for (let k = g.offsets[i]; k < g.offsets[i + 1]; k++) {
+    const j = g.targets[k];
+    const length = Math.hypot(x(j) - x(i), y(j) - y(i), z(j) - z(i));
+    d[0] += (g.fractions[k] * (x(j) - x(i))) / length;
+    d[1] += (g.fractions[k] * (y(j) - y(i))) / length;
+    d[2] += (g.fractions[k] * (z(j) - z(i))) / length;
+  }
+  const length = Math.hypot(d[0], d[1], d[2]);
+  return d.map((v) => v / length);
+}
+
+describe('flow on the cantilever', () => {
+  it('sends every edge later in the sweep order, so the graph has no cycles', () => {
+    for (const routing of ['multiple', 'single'] as const) {
+      for (const dripThresholdDegrees of [0, 45, 90]) {
+        const g = buildFlowGraph(surface, { routing, dripThresholdDegrees });
+        for (let i = 0; i < surfels.count; i++) {
+          for (let k = g.offsets[i]; k < g.offsets[i + 1]; k++) {
+            expect(surface.rank[g.targets[k]]).toBeGreaterThan(surface.rank[i]);
+          }
+        }
+      }
+    }
+  });
+
+  it('runs water on the inclined plane straight down the slope', () => {
+    const top = surfelsWhere(isInclineTop);
+    // Away from the lower edge, every surfel passes its water down the slope.
+    const awayFromEdge = top.filter((i) => alongSlope(i) < 1 - 2 * spacing);
+    expectToFlowAlong(graph, awayFromEdge, downslope);
+
+    // Water starting near the upper edge collects along the lower edge, near
+    // the line straight down from where it started. Irregular neighbours make
+    // single paths wander: a thread more than a film.
+    const sources = top.filter((i) => alongSlope(i) < -0.9 && Math.abs(z(i)) < 0.3);
+    expect(sources.length).toBeGreaterThan(10);
+    const maxDrift = { multiple: 3 * spacing, single: 6 * spacing };
+    for (const routing of ['multiple', 'single'] as const) {
+      const g = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
+      for (const source of sources) {
+        const routed = routeFrom(g, source);
+        let total = 0;
+        let meanZ = 0;
+        const pools: number[] = [];
+        routed.pooled.forEach((water, i) => {
+          if (water === 0) return;
+          pools.push(i);
+          total += water;
+          meanZ += water * z(i);
+        });
+        expect(total).toBeCloseTo(1, 12);
+        for (const i of pools) {
+          expect(isInclineTop(i)).toBe(true);
+          expect(alongSlope(i)).toBeGreaterThan(1 - 2 * spacing);
+        }
+        expect(Math.abs(meanZ / total - z(source))).toBeLessThan(maxDrift[routing]);
+        if (routing === 'single') expect(pools.length).toBe(1);
+      }
+    }
+  });
+
+  it('drips from the slab\'s underside onto the plinth, straight below', () => {
+    const underside = surfelsWhere(isSlabUnderside);
+    expect(underside.length).toBeGreaterThan(400);
+    const distances: number[] = [];
+    for (const i of underside) {
+      expect(graph.fate[i]).toBe(SurfelFate.drip);
+      const j = landing[i];
+      expect(isPlinthTop(j)).toBe(true);
+      distances.push(Math.hypot(x(j) - x(i), z(j) - z(i)) / spacing);
+    }
+    // Sampling guarantees a surfel within one spacing of every candidate
+    // point, not of every point, so a few landings lie slightly further.
+    distances.sort((a, b) => a - b);
+    expect(distances[Math.floor(0.99 * distances.length)]).toBeLessThan(1);
+    expect(distances[distances.length - 1]).toBeLessThan(1.1);
+  });
+
+  it('lands drips from beside the post on the plinth, not on the post', () => {
+    const besidePost = surfelsWhere((i) => isSlabUnderside(i)
+      && Math.max(Math.abs(x(i)), Math.abs(z(i))) > postHalf
+      && Math.max(Math.abs(x(i)), Math.abs(z(i))) < postHalf + spacing);
+    expect(besidePost.length).toBeGreaterThan(5);
+    for (const i of besidePost) expect(isPlinthTop(landing[i])).toBe(true);
+  });
+
+  it('drips from the incline\'s underside off the mesh, unless the threshold lets it run', () => {
+    const underside = surfelsWhere(isInclineUnderside);
+    expect(underside.length).toBeGreaterThan(300);
+    // The underside faces 60 degrees below the horizontal, and nothing lies below it.
+    for (const i of underside) {
+      expect(landing[i]).toBe(NO_LANDING);
+      expect(graph.fate[i]).toBe(SurfelFate.dripOffMesh);
+    }
+    const clinging = buildFlowGraph(surface, { routing: 'multiple', dripThresholdDegrees: 70 });
+    expectToFlowAlong(clinging, underside.filter((i) => alongSlope(i) < 1 - 2 * spacing), downslope);
+  });
+
+  it('runs water straight down the post\'s vertical sides, and keeps it at the foot', () => {
+    const sides = surfelsWhere(isPostSide);
+    expectToFlowAlong(graph, sides.filter((i) => y(i) > plinthTop + spacing), [0, -1, 0]);
+    // Nothing crosses the junction with the slab or the plinth.
+    for (const i of sides) {
+      for (let k = graph.offsets[i]; k < graph.offsets[i + 1]; k++) expect(isPostSide(graph.targets[k])).toBe(true);
+    }
+
+    // Water from just under the slab runs to the post's foot and stays there.
+    const source = sides.reduce((best, i) => (y(i) > y(best) ? i : best));
+    expect(y(source)).toBeGreaterThan(slabBottom - spacing);
+    const routed = routeFrom(graph, source);
+    routed.pooled.forEach((water, i) => {
+      if (water === 0) return;
+      expect(isPostSide(i)).toBe(true);
+      expect(y(i)).toBeLessThan(plinthTop + 2 * spacing);
+    });
+  });
+
+  it('pools on faces that look straight up', () => {
+    const flat = surfelsWhere((i) => surfels.normals[3 * i + 1] > 0.9999);
+    expect(flat.length).toBeGreaterThan(1000);
+    for (const i of flat) expect(graph.fate[i]).toBe(SurfelFate.pool);
+  });
+
+  it('conserves water: rain in equals water pooled plus water leaving the mesh', () => {
+    const rains = [uniformRain(surfels.normals, surfels.areas), Float64Array.from(surfels.areas)];
+    for (const routing of ['multiple', 'single'] as const) {
+      for (const dripThresholdDegrees of [0, 45, 90]) {
+        const options: FlowOptions = { routing, dripThresholdDegrees };
+        const g = buildFlowGraph(surface, options);
+        for (const rain of rains) {
+          const routed = routeRain(g, rain);
+          const pooled = routed.pooled.reduce((sum, w) => sum + w, 0);
+          expect(Math.abs(routed.rainTotal - pooled - routed.leaving) / routed.rainTotal).toBeLessThan(1e-12);
+        }
+      }
+    }
+    // Rain on every surfel, sheltered or not, drips off the undersides of
+    // the plinth and the incline.
+    expect(routeRain(graph, rains[1]).leaving).toBeGreaterThan(0);
+  });
+
+  it('accumulates more water further down the slope', () => {
+    const routed = routeRain(graph, uniformRain(surfels.normals, surfels.areas));
+    const top = surfelsWhere(isInclineTop);
+    const mean = (from: number, to: number) => {
+      const band = top.filter((i) => alongSlope(i) >= from && alongSlope(i) < to);
+      return band.reduce((sum, i) => sum + routed.accumulated[i], 0) / band.length;
+    };
+    expect(mean(0.3, 0.6)).toBeGreaterThan(2 * mean(-0.9, -0.6));
+  });
+
+  it('drips the slab\'s underside onto the same landing at any threshold', () => {
+    // The drip landing is precomputed for every downward-facing surfel, so
+    // the threshold changes which surfels use it, never where they land.
+    for (const dripThresholdDegrees of [0, 30, 60, 89]) {
+      const g = buildFlowGraph(surface, { routing: 'multiple', dripThresholdDegrees });
+      for (const i of surfelsWhere(isSlabUnderside)) {
+        expect(g.fate[i]).toBe(SurfelFate.drip);
+        expect(g.targets[g.offsets[i]]).toBe(landing[i]);
+      }
+    }
+  });
+});

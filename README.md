@@ -54,12 +54,27 @@ Two points are on the **same side** of the surface when their normals are within
 | `surfelAreas` | float32 | 1 per surfel |
 | `neighbourOffsets` | uint32 | surfel count + 1 |
 | `neighbourIndices` | uint32 | surfel *i*'s neighbours are entries `neighbourOffsets[i]` to `neighbourOffsets[i + 1]` |
+| `dripLanding` | int32 | 1 per surfel: the surfel a drop falling straight down from it lands on; −1 where it leaves the mesh or the surfel faces up |
 
 `manifest.json` records the mesh, spacing, seed, neighbour radius, surfel count, and each quantity's file, type, components and length. Any other implementation of the precompute must write the same format; `src/cache/format.ts` is its definition.
+
+## Flow
+
+Water runs over the surfels along a **flow graph**. Patina never changes the shape, so the graph is built once per mesh and every rain event reuses it. It depends on the page's routing mode and drip threshold, so the page builds it from the cache (`src/flow/flowGraph.ts`); routing a rain event is `src/flow/routing.ts`.
+
+Each surfel does one of three things with the water reaching it:
+
+- **Drips**, when its normal points further below the horizontal than the drip threshold (45° by default): all its water falls onto its landing surfel, or off the mesh. The precompute finds the landing surfel for every downward-facing surfel (`src/flow/dripLanding.ts`): a ray cast straight down hits a triangle, and the drop lands on the nearest lower surfel on the side of that triangle facing the drop, searching two spacings around the hit and widening until one qualifies.
+- **Flows** to its neighbours that come later in the sweep order (below). Its downhill direction is gravity projected onto its tangent plane; each neighbour is weighted by cos^1.1 of the angle between that direction and the edge, after Freeman (1991), and neighbours across or up the slope get nothing. **Multiple-direction** routing splits the water in proportion to the weights, spreading it as a film; **single-direction** routing sends it all along the heaviest edge, funnelling it into threads.
+- **Pools**, when it faces within 1° of straight up, or has no lower neighbour on its side of the surface: its water stays and evaporates. Water reaching a convex edge sharper than 60° stops there, because the neighbour graph doesn't cross it.
+
+The **sweep order** runs from the highest surfel down. Surfels at equal heights, common where float32 rounds a near-flat face to one height, are ordered by distance along their own downhill direction, so water still crosses them. Every edge leads later in the order, drips included, so the graph has no cycles and one sweep routes a rain event, conserving water: the rain in equals the water pooled plus the water dripping off the mesh.
 
 ## The page
 
 `index.html` with `src/viewer/main.ts` draws a cache's surfels as points over the mesh, coloured by normal, area, neighbour count or height. URL parameters: `cache` (a folder name from `index.json`) and `attribute`.
+
+The page also routes uniform rain over the surfels (`src/flow/flowView.ts`) and can colour them by accumulated flow (`attribute=flow`, on a log scale over six decades) or drip points (`attribute=drips`: drip sources whose drops land on the mesh, those whose drops leave it, and landing surfels). The Flow controls choose the routing mode and the drip threshold, and rebuild the flow graph.
 
 ## Rays
 

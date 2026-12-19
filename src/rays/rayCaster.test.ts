@@ -33,6 +33,14 @@ describe('RayCaster', () => {
     expect(caster.occluded([0.5, slabTop - offset, 0.5], up)).toBe(true);
   });
 
+  it('reports the hit triangle by its index in the mesh', () => {
+    const mesh = createCantilever();
+    const hit = caster.firstHit([0.9, slabTop + 1, 0.9], down)!;
+    for (let k = 0; k < 3; k++) {
+      expect(mesh.positions[3 * mesh.indices[3 * hit.triangle + k] + 1]).toBeCloseTo(plinthTop, 6);
+    }
+  });
+
   it('respects the maximum distance', () => {
     expect(caster.occluded([0.5, plinthTop + offset, 0.5], up, 0.5)).toBe(false);
   });
