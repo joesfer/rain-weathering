@@ -1,7 +1,13 @@
 /**
  * Precomputes a surfel cache for a mesh.
  *
- *   npm run precompute -- <cantilever | path/to/mesh.ply> --spacing <s> [--seed <n>]
+ *   npm run precompute -- <cantilever | path/to/mesh.ply> --spacing <s>
+ *     [--seed <n>] [--visibility-rays <n>] [--rain-rays <n>]
+ *
+ * `--visibility-rays` sets the rays per surfel for sky visibility and
+ * `--rain-rays` the rays per surfel for each wind direction; both default to
+ * the constants in `src/rain/rainPrecompute.ts` and are recorded in the
+ * manifest.
  *
  * Writes `public/cache/<mesh>-s<spacing>/` and refreshes `public/cache/index.json`.
  */
@@ -14,7 +20,7 @@ import { precomputeDripLandings } from '../flow/dripLanding.ts';
 import { createCantilever } from '../mesh/cantilever.ts';
 import { parsePly } from '../mesh/loadPly.ts';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
-import { precomputeRain } from '../rain/rainPrecompute.ts';
+import { precomputeRain, RAYS_PER_RAIN_DIRECTION, SKY_VISIBILITY_RAYS } from '../rain/rainPrecompute.ts';
 import { precomputeSurfels } from './surfelPrecompute.ts';
 
 const CACHE_ROOT = 'public/cache';
@@ -33,20 +39,25 @@ async function main(): Promise<void> {
     options: {
       spacing: { type: 'string' },
       seed: { type: 'string', default: '1' },
+      'visibility-rays': { type: 'string', default: String(SKY_VISIBILITY_RAYS) },
+      'rain-rays': { type: 'string', default: String(RAYS_PER_RAIN_DIRECTION) },
     },
   });
   const source = positionals[0];
   const spacing = Number(values.spacing);
   const seed = Number(values.seed);
-  if (!source || !(spacing > 0) || !Number.isInteger(seed)) {
-    throw new Error('Usage: npm run precompute -- <cantilever | mesh.ply> --spacing <s> [--seed <n>]');
+  const skyVisibilityRays = Number(values['visibility-rays']);
+  const raysPerRainDirection = Number(values['rain-rays']);
+  const positiveInteger = (n: number) => Number.isInteger(n) && n > 0;
+  if (!source || !(spacing > 0) || !Number.isInteger(seed) || !positiveInteger(skyVisibilityRays) || !positiveInteger(raysPerRainDirection)) {
+    throw new Error('Usage: npm run precompute -- <cantilever | mesh.ply> --spacing <s> [--seed <n>] [--visibility-rays <n>] [--rain-rays <n>]');
   }
 
   const started = performance.now();
   const { name, mesh } = await loadMesh(source);
   const contents = precomputeSurfels(mesh, { meshName: name, meshSource: source, spacing, seed });
   const rainStarted = performance.now();
-  const rain = precomputeRain(mesh, contents);
+  const rain = precomputeRain(mesh, contents, { skyVisibilityRays, raysPerRainDirection });
   const rainSeconds = (performance.now() - rainStarted) / 1000;
   console.log(`Sky visibility and rain: ${(rain.raysCast / contents.manifest.surfelCount).toFixed(0)} rays per surfel, ${(rain.raysCast / rainSeconds / 1000).toFixed(0)}k rays/s, ${rainSeconds.toFixed(1)} s`);
   const quantities = { ...contents.quantities, ...precomputeDripLandings(mesh, contents), ...rain.quantities };

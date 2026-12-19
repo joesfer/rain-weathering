@@ -10,10 +10,11 @@ import { rainQuantityNames as r } from './rainQuantities.ts';
 import { rainDirection, windAzimuthDegrees } from './windDirections.ts';
 
 /**
- * Rays per surfel for sky visibility. Stratified, 64 rays resolve the view
- * factor to a few percent, finer than drying needs.
+ * Default rays per surfel for sky visibility. Stratified, 16 rays resolve
+ * the view factor to within about one sixteenth; raise it with the
+ * precompute's `--visibility-rays` option where drying needs more.
  */
-export const SKY_VISIBILITY_RAYS = 64;
+export const SKY_VISIBILITY_RAYS = 16;
 
 export const WIND_DIRECTION_COUNT = 16;
 
@@ -32,7 +33,8 @@ export const WIND_TILT_DEGREES = 30;
 export const RAIN_CONE_HALF_ANGLE_DEGREES = 10;
 
 /**
- * Rays per surfel per rain direction, stratified over the cone. Only
+ * Default rays per surfel per rain direction, stratified over the cone,
+ * set with the precompute's `--rain-rays` option. Only
  * partly shadowed surfels need them: with 32, the error in a penumbra stays
  * within the noise of a reference that lands about 400 drops on each surfel;
  * with 8 or 16 it doesn't.
@@ -42,6 +44,8 @@ export const RAYS_PER_RAIN_DIRECTION = 32;
 export interface RainOptions {
   readonly spacing: number;
   readonly seed: number;
+  readonly skyVisibilityRays?: number;
+  readonly raysPerRainDirection?: number;
 }
 
 export interface RainContents {
@@ -51,21 +55,21 @@ export interface RainContents {
 }
 
 /** The rain manifest section: the constants above, with the directions they give. */
-function defaultRainManifest(): RainManifest {
+function rainManifest(options: RainOptions): RainManifest {
   const windAzimuthsDegrees = Array.from({ length: WIND_DIRECTION_COUNT }, (_, k) => windAzimuthDegrees(k, WIND_DIRECTION_COUNT));
   return {
-    skyVisibilityRays: SKY_VISIBILITY_RAYS,
+    skyVisibilityRays: options.skyVisibilityRays ?? SKY_VISIBILITY_RAYS,
     windAzimuthsDegrees,
     windTiltDegrees: WIND_TILT_DEGREES,
     rainDirections: windAzimuthsDegrees.map((a) => rainDirection(a, WIND_TILT_DEGREES)),
     coneHalfAngleDegrees: RAIN_CONE_HALF_ANGLE_DEGREES,
-    raysPerRainDirection: RAYS_PER_RAIN_DIRECTION,
+    raysPerRainDirection: options.raysPerRainDirection ?? RAYS_PER_RAIN_DIRECTION,
   };
 }
 
 /** Gathers sky visibility and rain flux for surfels on a mesh. */
 export function gatherRain(caster: RayCaster, surfels: SurfelPoints, options: RainOptions): RainContents {
-  const manifest = defaultRainManifest();
+  const manifest = rainManifest(options);
   // A stream of its own, so the rays don't reuse the numbers that placed the surfels.
   const random = createRandom(Math.imul(options.seed, 0x9e3779b1) ^ 0x7261696e);
   const visibility = gatherSkyVisibility(caster, surfels, options.spacing, manifest.skyVisibilityRays, random);
@@ -94,11 +98,15 @@ export function gatherRain(caster: RayCaster, surfels: SurfelPoints, options: Ra
 }
 
 /** Gathers sky visibility and rain flux for the surfels of a precomputed cache. */
-export function precomputeRain(mesh: TriangleMesh, contents: CacheContents): RainContents {
+export function precomputeRain(
+  mesh: TriangleMesh,
+  contents: CacheContents,
+  rays: Pick<RainOptions, 'skyVisibilityRays' | 'raysPerRainDirection'> = {},
+): RainContents {
   const surfels: SurfelPoints = {
     count: contents.manifest.surfelCount,
     positions: contents.quantities[q.surfelPositions].data as Float32Array,
     normals: contents.quantities[q.surfelNormals].data as Float32Array,
   };
-  return gatherRain(new RayCaster(mesh), surfels, { spacing: contents.manifest.spacing, seed: contents.manifest.seed });
+  return gatherRain(new RayCaster(mesh), surfels, { spacing: contents.manifest.spacing, seed: contents.manifest.seed, ...rays });
 }
