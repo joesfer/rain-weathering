@@ -24,7 +24,9 @@ describe('loadFlowView', () => {
     });
 
     const view = (await loadFlowView(cache))!;
-    expect(view.summary()).toMatch(/100\.0% pooled, 0\.0% off the mesh/);
+    // Flat tops hold their rain; the incline's runs off its lower edge and
+    // drips off the mesh: about a fifth of the cantilever's rain.
+    expect(view.summary()).toMatch(/7\d\.\d% pooled, 2\d\.\d% off the mesh/);
     const film = view.attributes.get('flow')!.colours();
     expect(film.length).toBe(3 * cache.manifest.surfelCount);
 

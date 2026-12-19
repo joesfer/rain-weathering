@@ -37,7 +37,9 @@ export interface SurfelPoints {
 const DOWN = [0, -1, 0] as const;
 
 /**
- * Where water dripping off each downward-facing surfel lands.
+ * Where water dripping off each surfel that faces sideways or down lands.
+ * Downward-facing surfels drip beyond the drip threshold; sideways-facing
+ * ones drip from the low points of walls.
  *
  * A ray is cast straight down from just off the surfel. The surfel it lands
  * on is the nearest one to the hit point that is lower than the source and
@@ -47,7 +49,7 @@ const DOWN = [0, -1, 0] as const;
  * routed in.
  *
  * Returns one surfel index per surfel: `NO_LANDING` where the ray escapes the
- * mesh, and for surfels that don't face downwards.
+ * mesh, and for surfels that face up.
  */
 export function findDripLandings(
   mesh: TriangleMesh,
@@ -62,7 +64,7 @@ export function findDripLandings(
   const faceNormal: [number, number, number] = [0, 0, 0];
 
   for (let i = 0; i < count; i++) {
-    if (!(normals[3 * i + 1] < 0)) continue;
+    if (normals[3 * i + 1] > 0) continue;
     offsetFromSurface(positions, normals, i, RAY_ORIGIN_OFFSET_IN_SPACINGS * spacing, origin);
     const hit = caster.firstHit(origin, DOWN);
     if (!hit) continue;
@@ -89,7 +91,7 @@ export function precomputeDripLandings(
     [flowQuantityNames.dripLanding]: {
       data: findDripLandings(mesh, surfels, contents.manifest.spacing, caster),
       components: 1,
-      description: 'Surfel that water dripping straight down from each downward-facing surfel lands on; -1 where it leaves the mesh or the surfel faces up.',
+      description: 'Surfel that water dripping straight down from each sideways- or downward-facing surfel lands on; -1 where it leaves the mesh or the surfel faces up.',
     },
   };
 }
