@@ -16,7 +16,6 @@
     "url": "git+https://github.com/joesfer/copper-patina-simulation.git"
   },
   "dependencies": {
-    "lil-gui": "^0.21.0",
     "three": "^0.187.0",
     "three-mesh-bvh": "^0.10.1"
   },

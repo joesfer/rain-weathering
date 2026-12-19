@@ -1,46 +1,37 @@
 /**
- * Minimal surfel page: loads a cache and draws its surfels as points coloured
- * by any per-surfel attribute, over the mesh in grey.
+ * The page: loads a cache and shows any per-surfel quantity as a continuous
+ * field over the mesh, drawn with WebGPU.
  *
- * URL parameters: `cache` (a folder under /cache), `attribute`.
+ * URL parameters: `cache` (a folder under /cache), `attribute` (the quantity
+ * shown), `radius` (the kernel radius in spacings) and `view` (`front`,
+ * `side` or `threeQuarter`).
  */
-import GUI from 'lil-gui';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import { loadFlowView } from '../flow/flowView.ts';
-import { mapColours } from './colourMapping.ts';
+import type { RoutingMode } from '../flow/flowGraph.ts';
+import { isFixedView, placeCamera } from './cameraViews.ts';
+import { describeMapping, valueComponents } from './colourMapping.ts';
+import { createControls } from './controls.ts';
+import { DEFAULT_KERNEL_RADIUS_IN_SPACINGS } from './fieldKernel.ts';
+import { FieldPass } from './fieldPass.ts';
+import { FrameUniforms } from './frameUniforms.ts';
+import { GBuffer, GBufferPass, uploadMesh } from './gbufferPass.ts';
+import { createGpuContext, ViewerError } from './gpuContext.ts';
+import { buildLookupGrid, reorderValues, type LookupGrid } from './lookupGrid.ts';
+import { encodeFrameCopy, savePng } from './pngExport.ts';
 import { loadSurfels } from './surfelAttributes.ts';
 
 const params = new URLSearchParams(location.search);
+const canvas = document.getElementById('view') as HTMLCanvasElement;
+const message = document.getElementById('message') as HTMLElement;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setClearColor(0x15171a);
-document.body.appendChild(renderer.domElement);
-
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.001, 1000);
-const controls = new OrbitControls(camera, renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.5));
-const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-sun.position.set(1, 2, 1.5);
-scene.add(sun);
-
-const status = document.getElementById('status') as HTMLElement;
-
-function render(): void {
-  renderer.render(scene, camera);
+function showMessage(text: string): void {
+  message.textContent = text;
+  message.hidden = false;
 }
-controls.addEventListener('change', render);
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  render();
-});
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
   const response = await fetch(url);
@@ -49,95 +40,170 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
 }
 
 async function main(): Promise<void> {
+  const gpu = await createGpuContext(canvas, showMessage);
+  const { device } = gpu;
+
   const available = JSON.parse(new TextDecoder().decode(await fetchBytes('cache/index.json'))) as string[];
-  if (available.length === 0) throw new Error('No caches found; run `npm run precompute` first.');
+  if (available.length === 0) throw new ViewerError('No caches found; run `npm run precompute` first.');
   const cacheName = params.get('cache') ?? available[0];
   const cache = await openCache((file) => fetchBytes(`cache/${cacheName}/${file}`));
+  const spacing = cache.manifest.spacing;
   const surfels = await loadSurfels(cache);
   const flow = await loadFlowView(cache);
   const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
 
-  const meshGeometry = new THREE.BufferGeometry();
-  meshGeometry.setAttribute('position', new THREE.BufferAttribute(await cache.load(q.meshPositions, 'float32'), 3));
-  meshGeometry.setAttribute('normal', new THREE.BufferAttribute(await cache.load(q.meshNormals, 'float32'), 3));
-  meshGeometry.setIndex(new THREE.BufferAttribute(await cache.load(q.meshIndices, 'uint32'), 1));
-  const mesh = new THREE.Mesh(meshGeometry, new THREE.MeshStandardMaterial({
-    color: 0x6b6f75,
-    roughness: 0.9,
-    // Push the surface back slightly so points on it aren't hidden.
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  }));
-  scene.add(mesh);
+  const meshPositions = await cache.load(q.meshPositions, 'float32');
+  const meshNormals = await cache.load(q.meshNormals, 'float32');
+  const meshIndices = await cache.load(q.meshIndices, 'uint32');
+  const mesh = uploadMesh(device, meshPositions, meshNormals, meshIndices);
 
-  const pointGeometry = new THREE.BufferGeometry();
-  pointGeometry.setAttribute('position', new THREE.BufferAttribute(surfels.positions, 3));
-  const pointMaterial = new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true });
-  const points = new THREE.Points(pointGeometry, pointMaterial);
-  scene.add(points);
-
-  const settings = {
-    cache: cacheName,
-    attribute: params.get('attribute') ?? 'normal',
-    pointSize: 3,
-    showMesh: true,
+  const state = {
+    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : 'normal',
+    radiusInSpacings: Number(params.get('radius')) || DEFAULT_KERNEL_RADIUS_IN_SPACINGS,
   };
-  if (!attributes.has(settings.attribute)) settings.attribute = 'normal';
 
-  const applyAttribute = () => {
-    const { values, mapping } = attributes.get(settings.attribute)!.values();
-    pointGeometry.setAttribute('color', new THREE.BufferAttribute(mapColours(mapping, values), 3));
-    render();
+  const frame = new FrameUniforms(device);
+  const gbuffer = new GBuffer(device);
+  const gbufferPass = new GBufferPass(device, frame, mesh);
+  const fieldPass = new FieldPass(device, gpu.format, frame);
+
+  let grid: LookupGrid;
+  const setRadius = (inSpacings: number) => {
+    grid = buildLookupGrid(surfels.positions, surfels.normals, inSpacings * spacing);
+    fieldPass.setGrid(grid);
+    state.radiusInSpacings = inSpacings;
   };
-  applyAttribute();
-
-  meshGeometry.computeBoundingSphere();
-  const sphere = meshGeometry.boundingSphere!;
-  controls.target.copy(sphere.center);
-  camera.position.copy(sphere.center).add(new THREE.Vector3(1, 0.8, 1.4).normalize().multiplyScalar(sphere.radius * 2.6));
-  camera.near = sphere.radius / 100;
-  camera.far = sphere.radius * 20;
-  camera.updateProjectionMatrix();
-  controls.update();
-
-  const gui = new GUI({ title: 'Surfels' });
-  gui.add(settings, 'cache', available).name('Cache').onChange((name: string) => {
-    params.set('cache', name);
-    location.search = params.toString();
-  });
-  const labels = Object.fromEntries([...attributes].map(([key, a]) => [a.label, key]));
-  gui.add(settings, 'attribute', labels).name('Colour by').onChange(applyAttribute);
-  gui.add(settings, 'pointSize', 1, 12, 1).name('Point size').onChange((size: number) => {
-    pointMaterial.size = size;
-    render();
-  });
-  gui.add(settings, 'showMesh').name('Show mesh').onChange((show: boolean) => {
-    mesh.visible = show;
-    render();
-  });
-  const describe = () => {
-    status.textContent = `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${cache.manifest.spacing}`
-      + (flow ? `; ${flow.summary()}` : '');
+  const uploadValues = () => {
+    const { values, mapping } = attributes.get(state.quantity)!.values();
+    const components = valueComponents(mapping);
+    fieldPass.setValues(reorderValues(grid, values, components), components, mapping);
   };
-  if (flow) {
-    const reroute = () => {
-      flow.update();
-      applyAttribute();
+  setRadius(state.radiusInSpacings);
+  uploadValues();
+
+  // Camera and redraw on demand: only when the camera moves or a value changes.
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.001, 1000);
+  const orbit = new OrbitControls(camera, canvas);
+  const bounds = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(meshPositions, 3));
+  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+
+  let redrawPending = false;
+  let cameraMoved = true;
+  let lastRedrawMs = 0;
+  let saveRequested = false;
+  const requestRedraw = (moved: boolean) => {
+    cameraMoved ||= moved;
+    if (redrawPending) return;
+    redrawPending = true;
+    requestAnimationFrame(redraw);
+  };
+  const resize = () => {
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    if (gbuffer.resize(width, height)) cameraMoved = true;
+  };
+  function redraw(): void {
+    redrawPending = false;
+    resize();
+    const start = performance.now();
+    const encoder = device.createCommandEncoder();
+    if (cameraMoved) {
+      frame.update(camera, canvas.width, canvas.height, window.devicePixelRatio || 1);
+      gbufferPass.encode(encoder, gbuffer);
+      cameraMoved = false;
+    }
+    const target = gpu.context.getCurrentTexture();
+    fieldPass.encode(encoder, gbuffer, target.createView());
+    const copy = saveRequested ? encodeFrameCopy(device, encoder, target) : undefined;
+    saveRequested = false;
+    device.queue.submit([encoder.finish()]);
+    if (copy) void savePng(copy, caption(), `patina-${cacheName}-${state.quantity}.png`);
+    device.queue.onSubmittedWorkDone().then(() => {
+      lastRedrawMs = performance.now() - start;
       describe();
-    };
-    const folder = gui.addFolder('Flow');
-    folder.add(flow.settings, 'routing', { 'Multiple directions (film)': 'multiple', 'Single direction (threads)': 'single' })
-      .name('Routing').onChange(reroute);
-    folder.add(flow.settings, 'dripThresholdDegrees', 0, 90, 1).name('Drip below horizontal (°)').onFinishChange(reroute);
+    });
   }
-  if (window.innerWidth < 700) gui.close();
 
-  describe();
-  render();
+  resize();
+  placeCamera(camera, orbit, sphere, isFixedView(params.get('view')) ? params.get('view') as 'front' : 'threeQuarter');
+  orbit.addEventListener('change', () => requestRedraw(true));
+  window.addEventListener('resize', () => requestRedraw(true));
+
+  const caption = () => {
+    const { mapping } = attributes.get(state.quantity)!.values();
+    const lines = [
+      `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)})`,
+      `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${spacing}; `
+        + `kernel radius ${state.radiusInSpacings} spacings (${(state.radiusInSpacings * spacing).toPrecision(3)})`,
+    ];
+    if (flow) lines.push(`flow: ${flow.settings.routing} routing, drips below ${flow.settings.dripThresholdDegrees}°; ${flow.summary()}`);
+    return lines;
+  };
+
+  const controls = createControls(document.body, {
+    quantities: [...attributes].map(([value, a]) => ({ value, label: a.label })),
+    quantity: state.quantity,
+    caches: available,
+    cache: cacheName,
+    radiusInSpacings: state.radiusInSpacings,
+    flow: flow ? { ...flow.settings } : undefined,
+  }, {
+    quantity(value) {
+      state.quantity = value;
+      uploadValues();
+      requestRedraw(false);
+    },
+    radius(inSpacings) {
+      const previous = state.radiusInSpacings;
+      try {
+        setRadius(inSpacings);
+      } catch (error) {
+        showMessage(error instanceof Error ? error.message : String(error));
+        setRadius(previous);
+      }
+      uploadValues();
+      requestRedraw(false);
+    },
+    routing(mode) {
+      flow!.settings.routing = mode as RoutingMode;
+      reroute();
+    },
+    dripThreshold(degrees) {
+      flow!.settings.dripThresholdDegrees = degrees;
+      reroute();
+    },
+    view(name) {
+      placeCamera(camera, orbit, sphere, name);
+      requestRedraw(true);
+    },
+    cache(name) {
+      params.set('cache', name);
+      location.search = params.toString();
+    },
+    savePng() {
+      saveRequested = true;
+      requestRedraw(false);
+    },
+  }, spacing);
+
+  const reroute = () => {
+    flow!.update();
+    if (state.quantity === 'flow' || state.quantity === 'drips') uploadValues();
+    requestRedraw(false);
+  };
+  const describe = () => controls.setStatus([...caption().slice(1), `last redraw ${lastRedrawMs.toFixed(1)} ms at ${canvas.width} × ${canvas.height}`]);
+
+  requestRedraw(true);
 }
 
 main().catch((error: unknown) => {
-  status.textContent = error instanceof Error ? error.message : String(error);
-  status.classList.add('error');
+  showMessage(error instanceof Error ? error.message : String(error));
+  console.error(error);
 });
