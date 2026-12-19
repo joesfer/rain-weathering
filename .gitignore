@@ -1,0 +1,10 @@
+node_modules/
+dist/
+
+# Precomputed surfel caches are regenerated with `npm run precompute`.
+public/cache/
+
+# Downloaded meshes are not committed.
+meshes/
+
+.DS_Store

@@ -1,0 +1,57 @@
+/**
+ * Precomputes a surfel cache for a mesh.
+ *
+ *   npm run precompute -- <cantilever | path/to/mesh.ply> --spacing <s> [--seed <n>]
+ *
+ * Writes `public/cache/<mesh>-s<spacing>/` and refreshes `public/cache/index.json`.
+ */
+import { readFile } from 'node:fs/promises';
+import { basename, extname, join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { cacheFolderName } from '../cache/format.ts';
+import { writeCache, writeCacheIndex } from '../cache/writeCache.ts';
+import { createCantilever } from '../mesh/cantilever.ts';
+import { parsePly } from '../mesh/loadPly.ts';
+import type { TriangleMesh } from '../mesh/triangleMesh.ts';
+import { precomputeSurfels } from './surfelPrecompute.ts';
+
+const CACHE_ROOT = 'public/cache';
+
+async function loadMesh(source: string): Promise<{ name: string; mesh: TriangleMesh }> {
+  if (source === 'cantilever') return { name: 'cantilever', mesh: createCantilever() };
+  if (extname(source).toLowerCase() !== '.ply') throw new Error(`Only PLY meshes are supported: ${source}`);
+  const bytes = await readFile(source);
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  return { name: basename(source, extname(source)), mesh: parsePly(buffer) };
+}
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      spacing: { type: 'string' },
+      seed: { type: 'string', default: '1' },
+    },
+  });
+  const source = positionals[0];
+  const spacing = Number(values.spacing);
+  const seed = Number(values.seed);
+  if (!source || !(spacing > 0) || !Number.isInteger(seed)) {
+    throw new Error('Usage: npm run precompute -- <cantilever | mesh.ply> --spacing <s> [--seed <n>]');
+  }
+
+  const started = performance.now();
+  const { name, mesh } = await loadMesh(source);
+  const contents = precomputeSurfels(mesh, { meshName: name, meshSource: source, spacing, seed });
+  const folder = join(CACHE_ROOT, cacheFolderName(name, spacing));
+  await writeCache(folder, contents.manifest, contents.quantities);
+  await writeCacheIndex(CACHE_ROOT);
+
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  console.log(`${contents.manifest.surfelCount} surfels from ${contents.manifest.mesh.triangleCount} triangles in ${seconds} s → ${folder}`);
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});
