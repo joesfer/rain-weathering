@@ -24,9 +24,10 @@ describe('loadFlowView', () => {
     });
 
     const view = (await loadFlowView(cache))!;
-    // Flat tops hold their rain; the incline's runs off its lower edge and
-    // drips off the mesh: about a fifth of the cantilever's rain.
-    expect(view.summary()).toMatch(/7\d\.\d% pooled, 2\d\.\d% off the mesh/);
+    // Flat tops hold their rain except along their rims, which drain over
+    // the edge; the incline's runs off its lower edge and drips off the
+    // mesh. At this coarse spacing the rims are a large share.
+    expect(view.summary()).toMatch(/6\d\.\d% pooled, 3\d\.\d% off the mesh/);
     const film = view.attributes.get('flow')!.colours();
     expect(film.length).toBe(3 * cache.manifest.surfelCount);
 
