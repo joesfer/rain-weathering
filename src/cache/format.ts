@@ -39,6 +39,26 @@ export interface CacheManifest {
   readonly neighbourRadius: number;
   readonly surfelCount: number;
   readonly quantities: readonly QuantityEntry[];
+  /** Present when the cache holds sky visibility and rain flux. */
+  readonly rain?: RainManifest;
+}
+
+/**
+ * How sky visibility and rain flux were gathered. Wind direction k blows
+ * towards azimuth `windAzimuthsDegrees[k]`, measured in the xz plane from +x
+ * towards +z; rain then falls along the unit vector `rainDirections[k]`, the
+ * downward vertical tilted by `windTiltDegrees` towards that azimuth.
+ */
+export interface RainManifest {
+  /** Rays per surfel for sky visibility, cosine-distributed about its normal. */
+  readonly skyVisibilityRays: number;
+  readonly windAzimuthsDegrees: readonly number[];
+  readonly windTiltDegrees: number;
+  readonly rainDirections: readonly (readonly [number, number, number])[];
+  /** Half-angle of the cone of directions sampled around each rain direction. */
+  readonly coneHalfAngleDegrees: number;
+  /** Rays per surfel per rain direction, sampled in its cone. */
+  readonly raysPerRainDirection: number;
 }
 
 /** The quantities every cache holds; later parts of the simulation add more. */
