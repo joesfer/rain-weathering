@@ -10,6 +10,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import { loadFlowView } from '../flow/flowView.ts';
+import { mapColours } from './colourMapping.ts';
 import { loadSurfels } from './surfelAttributes.ts';
 
 const params = new URLSearchParams(location.search);
@@ -85,8 +86,8 @@ async function main(): Promise<void> {
   if (!attributes.has(settings.attribute)) settings.attribute = 'normal';
 
   const applyAttribute = () => {
-    const attribute = attributes.get(settings.attribute)!;
-    pointGeometry.setAttribute('color', new THREE.BufferAttribute(attribute.colours(), 3));
+    const { values, mapping } = attributes.get(settings.attribute)!.values();
+    pointGeometry.setAttribute('color', new THREE.BufferAttribute(mapColours(mapping, values), 3));
     render();
   };
   applyAttribute();

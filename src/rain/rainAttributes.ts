@@ -1,6 +1,5 @@
 import type { Cache } from '../cache/readCache.ts';
-import { colourScalars } from '../viewer/colourRamp.ts';
-import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
+import { scalarAttribute, type SurfelAttribute } from '../viewer/surfelAttributes.ts';
 import { rainQuantityNames as r } from './rainQuantities.ts';
 
 /**
@@ -18,21 +17,18 @@ export async function loadRainAttributes(cache: Cache): Promise<Array<[string, S
   const directions = rain.windAzimuthsDegrees.length;
 
   const attributes: Array<[string, SurfelAttribute]> = [
-    ['skyVisibility', { label: 'Sky visibility', colours: () => colourScalars(visibility) }],
+    ['skyVisibility', scalarAttribute('Sky visibility', visibility)],
   ];
   if (cache.has(r.calmRainFlux)) {
     const calm = await cache.load(r.calmRainFlux, 'float32');
-    attributes.push(['calmRainFlux', { label: 'Rain, no wind', colours: () => colourScalars(calm) }]);
+    attributes.push(['calmRainFlux', scalarAttribute('Rain, no wind', calm)]);
   }
   rain.windAzimuthsDegrees.forEach((azimuth, k) => {
-    attributes.push([`rainFlux${k}`, {
-      label: `Rain, wind towards ${azimuth}°`,
-      colours: () => {
-        const values = new Float32Array(count);
-        for (let i = 0; i < count; i++) values[i] = flux[directions * i + k];
-        return colourScalars(values);
-      },
-    }]);
+    attributes.push([`rainFlux${k}`, scalarAttribute(`Rain, wind towards ${azimuth}°`, () => {
+      const values = new Float32Array(count);
+      for (let i = 0; i < count; i++) values[i] = flux[directions * i + k];
+      return values;
+    })]);
   });
   return attributes;
 }
