@@ -1,10 +1,8 @@
-import { COLOUR_MAPPING_WGSL, MAPPING_BYTES, mappingUniforms } from './colourMappingShader.ts';
-import type { ColourMapping } from './colourMapping.ts';
+import { SAME_SIDE_MIN_DOT } from '../surfels/surfels.ts';
+import { COLOUR_MAPPING_WGSL } from './colourMappingShader.ts';
 import { FRAME_WGSL, type FrameUniforms } from './frameUniforms.ts';
 import type { GBuffer } from './gbufferPass.ts';
-import { createBufferWith, padToVec4 } from './gpuContext.ts';
-import type { LookupGrid } from './lookupGrid.ts';
-import { SAME_SIDE_MIN_DOT } from '../surfels/surfels.ts';
+import type { SurfelBuffers } from './surfelBuffers.ts';
 
 /**
  * The full-screen pass that evaluates the field once per visible pixel.
@@ -125,14 +123,16 @@ export class FieldPass {
   display: FieldDisplay = 'field';
   private readonly pipeline: GPURenderPipeline;
   private readonly fieldBuffer: GPUBuffer;
-  private readonly mappingBuffer: GPUBuffer;
   private readonly fieldData = new ArrayBuffer(FIELD_BYTES);
-  private grid?: { cellStart: GPUBuffer; positions: GPUBuffer; normals: GPUBuffer };
-  private values?: GPUBuffer;
   private bindGroup?: GPUBindGroup;
-  private boundTo?: GPUTexture;
+  private boundTo?: { depth: GPUTexture; version: number };
 
-  constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly frame: FrameUniforms) {
+  constructor(
+    private readonly device: GPUDevice,
+    format: GPUTextureFormat,
+    private readonly frame: FrameUniforms,
+    private readonly surfels: SurfelBuffers,
+  ) {
     const module = device.createShaderModule({ label: 'field', code: SHADER });
     this.pipeline = device.createRenderPipeline({
       label: 'field',
@@ -142,59 +142,38 @@ export class FieldPass {
       primitive: { topology: 'triangle-list' },
     });
     this.fieldBuffer = device.createBuffer({ label: 'field uniforms', size: FIELD_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.mappingBuffer = device.createBuffer({ label: 'field mapping', size: MAPPING_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  }
-
-  /** Uploads a new lookup grid: on load, and when the kernel radius changes. */
-  setGrid(grid: LookupGrid): void {
-    const storage = GPUBufferUsage.STORAGE;
-    const uploaded = {
-      cellStart: createBufferWith(this.device, 'lookup grid cell offsets', grid.cellStart, storage),
-      positions: createBufferWith(this.device, 'surfel positions', padToVec4(grid.positions), storage),
-      normals: createBufferWith(this.device, 'surfel normals', padToVec4(grid.normals), storage),
-    };
-    if (this.grid) for (const buffer of Object.values(this.grid)) buffer.destroy();
-    this.grid = uploaded;
-    const f = new Float32Array(this.fieldData);
-    const i = new Int32Array(this.fieldData);
-    f.set([...grid.origin, grid.cellSize], 0);
-    i.set(grid.dims, 4);
-    this.bindGroup = undefined;
-  }
-
-  /** Uploads values in the grid's sorted order, and their mapping. */
-  setValues(sortedValues: Float32Array, components: number, mapping: ColourMapping): void {
-    const values = createBufferWith(this.device, 'surfel values', sortedValues, GPUBufferUsage.STORAGE);
-    this.values?.destroy();
-    this.values = values;
-    const u = new Uint32Array(this.fieldData);
-    u[8] = components;
-    u[9] = mapping.kind === 'categorical' ? 1 : 0;
-    this.device.queue.writeBuffer(this.mappingBuffer, 0, mappingUniforms(mapping));
-    this.bindGroup = undefined;
   }
 
   encode(encoder: GPUCommandEncoder, gbuffer: GBuffer, target: GPUTextureView): void {
-    if (!this.grid || !this.values) return;
-    new Uint32Array(this.fieldData)[7] = DISPLAY_CODES[this.display];
+    const { surfels } = this;
+    const { grid } = surfels;
+    const f = new Float32Array(this.fieldData);
+    const i = new Int32Array(this.fieldData);
+    const u = new Uint32Array(this.fieldData);
+    f.set([...grid.origin, grid.cellSize], 0);
+    i.set(grid.dims, 4);
+    u[7] = DISPLAY_CODES[this.display];
+    u[8] = surfels.components;
+    u[9] = surfels.categorical ? 1 : 0;
     this.device.queue.writeBuffer(this.fieldBuffer, 0, this.fieldData);
-    if (!this.bindGroup || this.boundTo !== gbuffer.depth) {
+
+    if (!this.bindGroup || this.boundTo?.depth !== gbuffer.depth || this.boundTo.version !== surfels.version) {
       this.bindGroup = this.device.createBindGroup({
         label: 'field',
         layout: this.pipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: this.frame.buffer } },
           { binding: 1, resource: { buffer: this.fieldBuffer } },
-          { binding: 2, resource: { buffer: this.mappingBuffer } },
+          { binding: 2, resource: { buffer: surfels.mapping } },
           { binding: 3, resource: gbuffer.depth.createView() },
           { binding: 4, resource: gbuffer.normal.createView() },
-          { binding: 5, resource: { buffer: this.grid.cellStart } },
-          { binding: 6, resource: { buffer: this.grid.positions } },
-          { binding: 7, resource: { buffer: this.grid.normals } },
-          { binding: 8, resource: { buffer: this.values } },
+          { binding: 5, resource: { buffer: surfels.cellStart } },
+          { binding: 6, resource: { buffer: surfels.positions } },
+          { binding: 7, resource: { buffer: surfels.normals } },
+          { binding: 8, resource: { buffer: surfels.values } },
         ],
       });
-      this.boundTo = gbuffer.depth;
+      this.boundTo = { depth: gbuffer.depth, version: surfels.version };
     }
     const pass = encoder.beginRenderPass({
       label: 'field',

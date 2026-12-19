@@ -85,6 +85,16 @@ The **sweep order** runs from the highest surfel down. Surfels at equal heights,
 
 `index.html` with `src/viewer/main.ts` shows any per-surfel quantity as a continuous field over the original mesh, at screen resolution, drawn with WebGPU (raw WGSL; three.js supplies only the camera maths and orbit controls). The simulation's resolution is the surfel spacing; the display adds no second limit from the mesh's tessellation.
 
+### Display modes
+
+- **Field** (default): the quantity as a continuous field over the mesh, described below.
+- **Surfels**: the surfels themselves over the mesh in grey, each a flat disc facing along its normal with the surfel's area (radius √(area/π)), coloured by value. Discs are instanced quads cut to a hard-edged circle in the fragment shader, so the sampling pattern shows (`surfelDiscs.ts`).
+- **Debug**, one view at a time:
+  - **Points**: each surfel as a dot of fixed size on screen.
+  - **Vertex transfer**: the Field kernel evaluated at the mesh's vertices on the CPU, coloured there and drawn as vertex colours (`debugViews.ts`). It shares no code with the GPU pass beyond the kernel's definition, so it cross-checks it; where the mesh is finer than the surfels the two should look the same.
+  - **Flow lines**: every edge of the current flow graph as a segment from a surfel to its downstream neighbour, with opacity on a log scale (four decades) of the water it carries; drip edges in orange.
+  - **Holes**: the Field greyed out, with pixels that no surfel reaches in magenta.
+
 WebGPU needs a secure context: localhost, or HTTPS through `tailscale serve` from a phone. On iPhone it needs iOS 26 with WebGPU on in Safari. The page says so if `navigator.gpu` is missing, and names the limit if a buffer would exceed the GPU's `maxStorageBufferBindingSize` or `maxBufferSize`; open a coarser cache then.
 
 ### Quantities
@@ -108,13 +118,13 @@ over the surfels sᵢ within the kernel radius R that are on the same side of th
 1. `gbufferPass.ts` draws the mesh into a G-buffer: reversed float depth, and the interpolated vertex normal in 10 bits a component.
 2. `fieldPass.ts` runs once per pixel over the screen: it rebuilds the pixel's world position from its depth and the inverse view-projection, finds its grid cell, and sums the surfels in the 27 cells around it (three rows of three cells per plane, each row one contiguous range). The value is mapped to colour and shaded with Lambert plus ambient from a light that follows the camera. A pixel with no surfel in reach shows magenta: a hole in the sampling.
 
-Evaluating the field in the mesh's own fragment shader would repeat the lookup for every hidden layer; the separate pass does it once per visible pixel. The page redraws only when the camera moves, the window resizes, or a value or parameter changes, and skips the G-buffer pass when only values changed.
+Evaluating the field in the mesh's own fragment shader would repeat the lookup for every hidden layer; the separate pass does it once per visible pixel. The page redraws only when the camera moves, the window resizes, or a value or parameter changes, and skips the G-buffer pass when only values changed. Surfels and points write their depth into the G-buffer's, so in those modes every redraw renders it afresh. The surfel buffers in grid order (`surfelBuffers.ts`) are shared by the Field pass and the discs.
 
 ### Controls
 
-One bar along the bottom holds the quantity picker and a **More** button that opens the panel: kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
+One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
 
-URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `radius` (the kernel radius in spacings) and `view` (`front`, `side` or `threeQuarter`).
+URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings) and `view` (`front`, `side` or `threeQuarter`).
 
 ## Rays
 

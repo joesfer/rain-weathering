@@ -1,28 +1,32 @@
 /**
- * The page: loads a cache and shows any per-surfel quantity as a continuous
- * field over the mesh, drawn with WebGPU.
+ * The page: loads a cache and shows any per-surfel quantity over the mesh
+ * with WebGPU, as a continuous field, as the surfels themselves, or in one
+ * of the debug views.
  *
  * URL parameters: `cache` (a folder under /cache), `attribute` (the quantity
- * shown), `radius` (the kernel radius in spacings) and `view` (`front`,
- * `side` or `threeQuarter`).
+ * shown), `mode` (`field`, `surfels` or `debug`), `debug` (`points`,
+ * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
+ * spacings) and `view` (`front`, `side` or `threeQuarter`).
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
-import { loadFlowView } from '../flow/flowView.ts';
 import type { RoutingMode } from '../flow/flowGraph.ts';
+import { loadFlowView } from '../flow/flowView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents } from './colourMapping.ts';
 import { createControls } from './controls.ts';
 import { DEFAULT_KERNEL_RADIUS_IN_SPACINGS } from './fieldKernel.ts';
-import { FieldPass } from './fieldPass.ts';
-import { FrameUniforms } from './frameUniforms.ts';
-import { GBuffer, GBufferPass, uploadMesh } from './gbufferPass.ts';
+import { uploadMesh } from './gbufferPass.ts';
 import { createGpuContext, ViewerError } from './gpuContext.ts';
-import { buildLookupGrid, reorderValues, type LookupGrid } from './lookupGrid.ts';
+import { buildLookupGrid, reorderValues } from './lookupGrid.ts';
 import { encodeFrameCopy, savePng } from './pngExport.ts';
+import { Renderer, type DebugView, type DisplayChoice, type DisplayMode } from './renderer.ts';
 import { loadSurfels } from './surfelAttributes.ts';
+
+const DISPLAY_MODES: readonly DisplayMode[] = ['field', 'surfels', 'debug'];
+const DEBUG_VIEWS: readonly DebugView[] = ['points', 'vertexTransfer', 'flowLines', 'holes'];
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -31,6 +35,10 @@ const message = document.getElementById('message') as HTMLElement;
 function showMessage(text: string): void {
   message.textContent = text;
   message.hidden = false;
+}
+
+function pick<T extends string>(value: string | null, choices: readonly T[], fallback: T): T {
+  return choices.includes(value as T) ? value as T : fallback;
 }
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
@@ -52,45 +60,70 @@ async function main(): Promise<void> {
   const flow = await loadFlowView(cache);
   const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
 
-  const meshPositions = await cache.load(q.meshPositions, 'float32');
-  const meshNormals = await cache.load(q.meshNormals, 'float32');
-  const meshIndices = await cache.load(q.meshIndices, 'uint32');
-  const mesh = uploadMesh(device, meshPositions, meshNormals, meshIndices);
+  const vertexPositions = await cache.load(q.meshPositions, 'float32');
+  const vertexNormals = await cache.load(q.meshNormals, 'float32');
+  const mesh = uploadMesh(device, vertexPositions, vertexNormals, await cache.load(q.meshIndices, 'uint32'));
+  const renderer = new Renderer(gpu, {
+    mesh,
+    vertexPositions,
+    vertexNormals,
+    surfelPositions: surfels.positions,
+    surfelNormals: surfels.normals,
+    surfelAreas: surfels.areas,
+    spacing,
+    hasFlow: flow !== null,
+  });
 
   const state = {
     quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : 'normal',
     radiusInSpacings: Number(params.get('radius')) || DEFAULT_KERNEL_RADIUS_IN_SPACINGS,
+    display: {
+      mode: pick(params.get('mode'), DISPLAY_MODES, 'field'),
+      debugView: pick(params.get('debug'), DEBUG_VIEWS, 'points'),
+    } as DisplayChoice,
   };
 
-  const frame = new FrameUniforms(device);
-  const gbuffer = new GBuffer(device);
-  const gbufferPass = new GBufferPass(device, frame, mesh);
-  const fieldPass = new FieldPass(device, gpu.format, frame);
+  // The CPU-side debug views are rebuilt lazily, only while shown.
+  let vertexTransferStale = true;
+  let flowLinesStale = true;
+  const showing = (view: DebugView) => state.display.mode === 'debug' && state.display.debugView === view;
 
-  let grid: LookupGrid;
   const setRadius = (inSpacings: number) => {
-    grid = buildLookupGrid(surfels.positions, surfels.normals, inSpacings * spacing);
-    fieldPass.setGrid(grid);
+    renderer.surfels.setGrid(buildLookupGrid(surfels.positions, surfels.normals, inSpacings * spacing));
     state.radiusInSpacings = inSpacings;
   };
   const uploadValues = () => {
     const { values, mapping } = attributes.get(state.quantity)!.values();
-    const components = valueComponents(mapping);
-    fieldPass.setValues(reorderValues(grid, values, components), components, mapping);
+    renderer.surfels.setValues(values, valueComponents(mapping), mapping);
+    vertexTransferStale = true;
+  };
+  const refreshDebugViews = () => {
+    if (showing('vertexTransfer') && vertexTransferStale) {
+      const mapped = attributes.get(state.quantity)!.values();
+      const components = valueComponents(mapped.mapping);
+      const grid = renderer.surfels.grid;
+      renderer.vertexTransfer.update(grid, reorderValues(grid, mapped.values, components), mapped, components);
+      vertexTransferStale = false;
+    }
+    if (showing('flowLines') && flowLinesStale && flow && renderer.flowLines) {
+      const { graph, routed } = flow.current();
+      renderer.flowLines.update(graph, routed);
+      flowLinesStale = false;
+    }
   };
   setRadius(state.radiusInSpacings);
   uploadValues();
 
-  // Camera and redraw on demand: only when the camera moves or a value changes.
+  // Redraw on demand: only when the camera moves, the window resizes, or a
+  // value or parameter changes.
   const camera = new THREE.PerspectiveCamera(40, 1, 0.001, 1000);
   const orbit = new OrbitControls(camera, canvas);
-  const bounds = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(meshPositions, 3));
-  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+  const sphere = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(vertexPositions, 3)).getBoundingSphere(new THREE.Sphere());
 
   let redrawPending = false;
   let cameraMoved = true;
-  let lastRedrawMs = 0;
   let saveRequested = false;
+  let lastRedrawMs = 0;
   const requestRedraw = (moved: boolean) => {
     cameraMoved ||= moved;
     if (redrawPending) return;
@@ -107,24 +140,21 @@ async function main(): Promise<void> {
     }
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    if (gbuffer.resize(width, height)) cameraMoved = true;
+    if (renderer.resize(width, height)) cameraMoved = true;
   };
   function redraw(): void {
     redrawPending = false;
     resize();
+    refreshDebugViews();
     const start = performance.now();
     const encoder = device.createCommandEncoder();
-    if (cameraMoved) {
-      frame.update(camera, canvas.width, canvas.height, window.devicePixelRatio || 1);
-      gbufferPass.encode(encoder, gbuffer);
-      cameraMoved = false;
-    }
     const target = gpu.context.getCurrentTexture();
-    fieldPass.encode(encoder, gbuffer, target.createView());
+    renderer.encode(encoder, target, camera, window.devicePixelRatio || 1, cameraMoved, state.display);
+    cameraMoved = false;
     const copy = saveRequested ? encodeFrameCopy(device, encoder, target) : undefined;
     saveRequested = false;
     device.queue.submit([encoder.finish()]);
-    if (copy) void savePng(copy, caption(), `patina-${cacheName}-${state.quantity}.png`);
+    if (copy) void savePng(copy, caption(), `patina-${cacheName}-${state.quantity}-${describeDisplay().replace(/\W+/g, '-')}.png`);
     device.queue.onSubmittedWorkDone().then(() => {
       lastRedrawMs = performance.now() - start;
       describe();
@@ -136,18 +166,36 @@ async function main(): Promise<void> {
   orbit.addEventListener('change', () => requestRedraw(true));
   window.addEventListener('resize', () => requestRedraw(true));
 
+  const debugLabels: Record<DebugView, string> = {
+    points: 'Points',
+    vertexTransfer: 'Vertex transfer',
+    flowLines: 'Flow lines',
+    holes: 'Holes',
+  };
+  const describeDisplay = () => {
+    const { mode, debugView } = state.display;
+    return mode === 'debug' ? `debug ${debugLabels[debugView].toLowerCase()}` : mode;
+  };
   const caption = () => {
     const { mapping } = attributes.get(state.quantity)!.values();
+    const shown = showing('flowLines')
+      ? 'Flow graph edges (opacity by water carried, log scale over four decades; drips in orange)'
+      : `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)}), ${describeDisplay()}`;
     const lines = [
-      `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)})`,
+      shown,
       `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${spacing}; `
         + `kernel radius ${state.radiusInSpacings} spacings (${(state.radiusInSpacings * spacing).toPrecision(3)})`,
     ];
     if (flow) lines.push(`flow: ${flow.settings.routing} routing, drips below ${flow.settings.dripThresholdDegrees}°; ${flow.summary()}`);
+    if (showing('vertexTransfer')) lines.push(`vertex transfer: ${renderer.vertexTransfer.holeVertices.toLocaleString()} vertices with no surfel in reach`);
     return lines;
   };
 
   const controls = createControls(document.body, {
+    modes: DISPLAY_MODES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) })),
+    mode: state.display.mode,
+    debugViews: DEBUG_VIEWS.filter((v) => v !== 'flowLines' || flow).map((value) => ({ value, label: debugLabels[value] })),
+    debugView: state.display.debugView,
     quantities: [...attributes].map(([value, a]) => ({ value, label: a.label })),
     quantity: state.quantity,
     caches: available,
@@ -155,6 +203,15 @@ async function main(): Promise<void> {
     radiusInSpacings: state.radiusInSpacings,
     flow: flow ? { ...flow.settings } : undefined,
   }, {
+    mode(value) {
+      state.display = { ...state.display, mode: value as DisplayMode };
+      requestRedraw(false);
+    },
+    debugView(value) {
+      state.display = { mode: 'debug', debugView: value as DebugView };
+      controls.setMode('debug');
+      requestRedraw(false);
+    },
     quantity(value) {
       state.quantity = value;
       uploadValues();
@@ -195,6 +252,7 @@ async function main(): Promise<void> {
 
   const reroute = () => {
     flow!.update();
+    flowLinesStale = true;
     if (state.quantity === 'flow' || state.quantity === 'drips') uploadValues();
     requestRedraw(false);
   };

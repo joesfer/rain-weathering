@@ -78,16 +78,3 @@ export function createBufferWith(
   buffer.unmap();
   return buffer;
 }
-
-/** Packs three floats per element into four, the stride WGSL gives `array<vec4f>`. */
-export function padToVec4(values: Float32Array, w = 0): Float32Array {
-  const count = values.length / 3;
-  const padded = new Float32Array(4 * count);
-  for (let i = 0; i < count; i++) {
-    padded[4 * i] = values[3 * i];
-    padded[4 * i + 1] = values[3 * i + 1];
-    padded[4 * i + 2] = values[3 * i + 2];
-    padded[4 * i + 3] = w;
-  }
-  return padded;
-}

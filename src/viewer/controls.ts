@@ -9,6 +9,10 @@ export interface Choice {
 }
 
 export interface ControlsOptions {
+  readonly modes: readonly Choice[];
+  readonly mode: string;
+  readonly debugViews: readonly Choice[];
+  readonly debugView: string;
   readonly quantities: readonly Choice[];
   readonly quantity: string;
   readonly caches: readonly string[];
@@ -19,6 +23,9 @@ export interface ControlsOptions {
 }
 
 export interface ControlsHandlers {
+  mode(value: string): void;
+  /** Choosing a debug view also switches to Debug mode. */
+  debugView(value: string): void;
   quantity(value: string): void;
   radius(inSpacings: number): void;
   routing(mode: string): void;
@@ -31,6 +38,8 @@ export interface ControlsHandlers {
 export type FixedView = 'front' | 'side' | 'threeQuarter';
 
 export interface Controls {
+  /** Shows `value` as the chosen mode, without calling the handler. */
+  setMode(value: string): void;
   /** Replaces the status lines at the foot of the panel. */
   setStatus(lines: readonly string[]): void;
 }
@@ -88,6 +97,21 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
   panel.hidden = true;
   const bar = element('div', 'bar');
 
+  const segments = element('div', 'segments');
+  const modeButtons = options.modes.map((choice) => {
+    const b = button(choice.label, () => {
+      setMode(choice.value);
+      on.mode(choice.value);
+    });
+    b.dataset.value = choice.value;
+    return b;
+  });
+  const setMode = (value: string) => {
+    for (const b of modeButtons) b.classList.toggle('active', b.dataset.value === value);
+  };
+  setMode(options.mode);
+  segments.append(...modeButtons);
+
   const quantity = select(options.quantities, options.quantity, on.quantity);
   quantity.className = 'quantity';
   quantity.setAttribute('aria-label', 'Quantity shown');
@@ -95,7 +119,9 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
     panel.hidden = !panel.hidden;
     more.classList.toggle('active', !panel.hidden);
   });
-  bar.append(quantity, more);
+  bar.append(segments, quantity, more);
+
+  panel.append(section('Debug view', select(options.debugViews, options.debugView, on.debugView)));
 
   panel.append(section('Field',
     slider(
@@ -137,6 +163,7 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
   root.append(panel, bar);
 
   return {
+    setMode,
     setStatus(lines) {
       status.replaceChildren(...lines.map((line) => element('div', undefined, line)));
     },
