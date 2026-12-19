@@ -74,6 +74,8 @@ The **sweep order** runs from the highest surfel down. Surfels at equal heights,
 
 `index.html` with `src/viewer/main.ts` draws a cache's surfels as points over the mesh, coloured by normal, area, neighbour count or height. URL parameters: `cache` (a folder name from `index.json`) and `attribute`.
 
+The page also routes uniform rain over the surfels (`src/flow/flowView.ts`) and can colour them by accumulated flow (`attribute=flow`, on a log scale over six decades) or drip points (`attribute=drips`: drip sources whose drops land on the mesh, those whose drops leave it, and landing surfels). The Flow controls choose the routing mode and the drip threshold, and rebuild the flow graph.
+
 ## Rays
 
 `src/rays/rayCaster.ts` is the only module that casts rays: a bounding volume hierarchy from three-mesh-bvh, on the CPU, counting triangles from both sides. Rays from a surfel start 0.01 spacings off the surface along its normal, so they can't hit the surfel's own triangle. An Embree-based precompute would replace this module and nothing else.
