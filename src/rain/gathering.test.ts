@@ -221,3 +221,24 @@ function insideTriangle(point: readonly number[], p: Float32Array, a: number, b:
   }
   return true;
 }
+
+describe('calm rain', () => {
+  it('falls straight down: the slab top and the open plinth top are wet, beneath the slab and the walls are dry', () => {
+    const calm = rain.quantities[r.calmRainFlux].data as Float32Array;
+    const plinthTop = plinth.center[1] + plinth.size[1] / 2;
+    const slabHalf = slab.size[0] / 2;
+    for (const i of surfelsOn([0, 1, 0], 1, slabTop)) expect(calm[i]).toBeGreaterThan(0.98);
+    let open = 0;
+    let sheltered = 0;
+    for (const i of surfelsOn([0, 1, 0], 1, plinthTop)) {
+      const x = Math.abs(surfels.positions[3 * i]);
+      const z = Math.abs(surfels.positions[3 * i + 2]);
+      // Clear of the slab's shadow by more than the cone's spread.
+      if (Math.max(x, z) > slabHalf + 0.2) { expect(calm[i]).toBeGreaterThan(0.98); open++; }
+      if (Math.max(x, z) < slabHalf - 0.25) { expect(calm[i]).toBe(0); sheltered++; }
+    }
+    expect(open).toBeGreaterThan(5);
+    expect(sheltered).toBeGreaterThan(20);
+    for (const i of surfelsOn([-1, 0, 0], 0, plinthLeft)) expect(calm[i]).toBeLessThan(0.1);
+  });
+});
