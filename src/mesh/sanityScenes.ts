@@ -1,4 +1,4 @@
-import { BufferGeometry, ConeGeometry, CylinderGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TriangleMesh } from './triangleMesh.ts';
 
@@ -41,6 +41,27 @@ export function createCone(height: number = coneScene.height): TriangleMesh {
   const g = new ConeGeometry(radius, height, 256, 32);
   g.translate(0, height / 2, 0);
   return toMesh(g);
+}
+
+/**
+ * A 45° cone of radius 1 and height 1 on a post, its base at y = 0.6, above
+ * a square plate 3 wide whose top is at y = 0. The cone's side meets its base
+ * too sharply for water to wrap round, so all the rain on the cone, π,
+ * reaches the rim and drips from it, landing on the plate in a ring just
+ * outside radius 1.
+ */
+export const coneOnPostScene = { coneHeight: 1, baseHeight: 0.6, postRadius: 0.15, plateSize: 3, plateThickness: 0.1 } as const;
+
+export function createConeOnPost(): TriangleMesh {
+  const { coneHeight, baseHeight, postRadius, plateSize, plateThickness } = coneOnPostScene;
+  const cone = new ConeGeometry(coneScene.radius, coneHeight, 256, 32);
+  cone.translate(0, baseHeight + coneHeight / 2, 0);
+  // The post's caps would lie in the cone's base and the plate's top.
+  const post = new CylinderGeometry(postRadius, postRadius, baseHeight, 64, 16, true);
+  post.translate(0, baseHeight / 2, 0);
+  const plate = new BoxGeometry(plateSize, plateThickness, plateSize, 32, 1, 32);
+  plate.translate(0, -plateThickness / 2, 0);
+  return toMesh(mergeGeometries([cone.toNonIndexed(), post.toNonIndexed(), plate.toNonIndexed()]));
 }
 
 /**

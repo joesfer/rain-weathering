@@ -207,6 +207,10 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  *   surface, that faces sideways or down: nothing holds the water, so it
  *   drips from there, as water clinging round an edge falls from the edge's
  *   lowest point.
+ * - A dead end facing up: a low point that the depression filling below
+ *   can't reach, because its face ends at an edge too sharp for water to
+ *   wrap round. Water reaching the edge falls from it, onto whatever is
+ *   below or off the mesh.
  *
  * Water leaves the mesh only where it drips off, so every depression is
  * filled up to the level at which it would spill on towards there
@@ -239,7 +243,8 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  *   that merge into tendrils and leave dry divides where the nearest way out
  *   changes. Inside a full pond the routing is only bookkeeping: routing
  *   reports the pond's throughflow at every surfel of it (`pond`).
- * - A surfel no flood reaches, on a part with no drip at all, pools.
+ * - Every part of the mesh then drains to an outlet, so nothing pools; the
+ *   pool fate remains only as a guard.
  *
  * The water surface never rises along an edge, and the sweep order is a
  * topological order of the edges, so one sweep routes a rain event.
@@ -265,43 +270,65 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   // flood from those surfels back up the way water comes to them, lowest
   // water surface first: through flow neighbours, and from a landing surfel
   // to the surfels dripping onto it. Equal levels go first come, first
-  // served. A dripping surfel is
-  // reached only from its landing: its water falls rather than spreads. If
-  // the landing lies in a depression filled above the dripping surfel, the
-  // depression's overflow would come straight back, so the surfel is flooded
-  // with it.
-  // Surfels dripping onto surfel i: dripSources[dripStart[i]] to dripSources[dripStart[i + 1]].
-  const dripStart = new Uint32Array(count + 1);
-  for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] !== NO_LANDING) dripStart[dripLanding[i] + 1]++;
-  for (let i = 0; i < count; i++) dripStart[i + 1] += dripStart[i];
-  const dripSources = new Uint32Array(dripStart[count]);
-  const filled = dripStart.slice(0, count);
-  for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] !== NO_LANDING) dripSources[filled[dripLanding[i]]++] = i;
-  const fill = new Float64Array(count).fill(Infinity);
-  const parent = new Int32Array(count).fill(-1);
-  const heap = new FloodQueue();
-  for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] === NO_LANDING) { fill[i] = y(i); heap.push(i, fill[i]); }
+  // served. A dripping surfel is reached only from its landing: its water
+  // falls rather than spreads. If the landing lies in a depression filled
+  // above the dripping surfel, the depression's overflow would come straight
+  // back, so the surfel is flooded with it.
+  //
+  // A part the flood never reaches has no way out: its water runs to dead
+  // ends, low points with no lower flow neighbour on any side, such as the
+  // rim of a cone whose base meets its side too sharply to wrap round.
+  // Nothing holds water there, so each dead end drips, like any edge water
+  // reaches, and the drop lands on whatever is below or leaves the mesh. The
+  // flood then runs again with those drips as outlets, until it reaches
+  // everything.
+  const fill = new Float64Array(count);
+  const parent = new Int32Array(count);
   const flooded = new Uint8Array(count);
-  const reach = (j: number, from: number) => {
-    const level = Math.max(y(j), fill[from]);
-    if (level < fill[j]) {
-      fill[j] = level;
-      parent[j] = from;
-      heap.push(j, level);
+  const heap = new FloodQueue();
+  for (;;) {
+    // Surfels dripping onto surfel i: dripSources[dripStart[i]] to dripSources[dripStart[i + 1]].
+    const dripStart = new Uint32Array(count + 1);
+    for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] !== NO_LANDING) dripStart[dripLanding[i] + 1]++;
+    for (let i = 0; i < count; i++) dripStart[i + 1] += dripStart[i];
+    const dripSources = new Uint32Array(dripStart[count]);
+    const filled = dripStart.slice(0, count);
+    for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] !== NO_LANDING) dripSources[filled[dripLanding[i]]++] = i;
+    fill.fill(Infinity);
+    parent.fill(-1);
+    flooded.fill(0);
+    for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] === NO_LANDING) { fill[i] = y(i); heap.push(i, fill[i]); }
+    const reach = (j: number, from: number) => {
+      const level = Math.max(y(j), fill[from]);
+      if (level < fill[j]) {
+        fill[j] = level;
+        parent[j] = from;
+        heap.push(j, level);
+      }
+    };
+    while (heap.size > 0) {
+      const i = heap.pop();
+      if (flooded[i]) continue;
+      flooded[i] = 1;
+      for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
+        const j = flowIndices[k];
+        if (!flooded[j] && !drips[j]) reach(j, i);
+      }
+      for (let k = dripStart[i]; k < dripStart[i + 1]; k++) {
+        const j = dripSources[k];
+        if (!flooded[j]) reach(j, i);
+      }
     }
-  };
-  while (heap.size > 0) {
-    const i = heap.pop();
-    if (flooded[i]) continue;
-    flooded[i] = 1;
-    for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
-      const j = flowIndices[k];
-      if (!flooded[j] && !drips[j]) reach(j, i);
+    let deadEnds = 0;
+    for (let i = 0; i < count; i++) {
+      if (flooded[i] || drips[i] || hasLowerNeighbour(i, flowOffsets, flowIndices, p)) continue;
+      if (dripLanding[i] !== NO_LANDING && !(y(dripLanding[i]) < y(i))) {
+        throw new Error(`Surfel ${i} drips onto surfel ${dripLanding[i]}, which is not below it; rerun the precompute.`);
+      }
+      drips[i] = 1;
+      deadEnds++;
     }
-    for (let k = dripStart[i]; k < dripStart[i + 1]; k++) {
-      const j = dripSources[k];
-      if (!flooded[j]) reach(j, i);
-    }
+    if (deadEnds === 0) break;
   }
   for (let i = 0; i < count; i++) if (!flooded[i]) fill[i] = y(i);
 

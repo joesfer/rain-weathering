@@ -35,9 +35,40 @@ export interface SurfelPoints {
 const DOWN = [0, -1, 0] as const;
 
 /**
- * Where water dripping off each surfel that faces sideways or down lands.
- * Downward-facing surfels drip beyond the drip threshold; sideways-facing
- * ones drip from the low points of walls.
+ * How far down its face, in spacings, the drop from an upward-facing surfel
+ * starts. Every point of the surface lies within one spacing of a surfel,
+ * so a face that ends below a surfel with no lower neighbour on it ends
+ * within about a spacing; half a spacing more clears the edge.
+ */
+export const EDGE_STEP_IN_SPACINGS = 1.5;
+
+/** Below this length of the downhill vector (the sine of the slope), a surfel faces straight up. */
+const MIN_DOWNHILL_LENGTH = 1e-6;
+
+/**
+ * Moves `point` by `distance` along surfel i's downhill direction, the
+ * steepest descent in its tangent plane. Returns false, leaving `point`
+ * alone, for a surfel facing straight up.
+ */
+function stepDownhill(normals: Float32Array, i: number, distance: number, point: Float32Array): boolean {
+  const nx = normals[3 * i], ny = normals[3 * i + 1], nz = normals[3 * i + 2];
+  // -y with its component along the normal removed.
+  const gx = nx * ny, gy = ny * ny - 1, gz = nz * ny;
+  const length = Math.hypot(gx, gy, gz);
+  if (length < MIN_DOWNHILL_LENGTH) return false;
+  point[0] += (distance * gx) / length;
+  point[1] += (distance * gy) / length;
+  point[2] += (distance * gz) / length;
+  return true;
+}
+
+/**
+ * Where water dripping off each surfel lands, if it drips. Downward-facing
+ * surfels drip beyond the drip threshold; sideways-facing ones drip from the
+ * low points of walls; and any surfel drips at a dead end, a low point from
+ * which no path leads to where water leaves (see `buildFlowGraph`). For an
+ * upward-facing surfel the drop starts one step past the edge of its face,
+ * as water reaching a sharp edge falls from it.
  *
  * A ray is cast straight down from just off the surfel. The surfel it lands
  * on is the nearest one to the hit point that is lower than the source and
@@ -48,7 +79,7 @@ const DOWN = [0, -1, 0] as const;
  *
  * Returns one surfel index per surfel: `NO_LANDING` where the ray escapes the
  * mesh, where no surfel within `LANDING_SEARCH_RADIUS_IN_SPACINGS` of the hit
- * qualifies, and for surfels that face up.
+ * qualifies, and for surfels that face straight up.
  */
 export function findDripLandings(
   mesh: TriangleMesh,
@@ -63,8 +94,13 @@ export function findDripLandings(
   const faceNormal: [number, number, number] = [0, 0, 0];
 
   for (let i = 0; i < count; i++) {
-    if (normals[3 * i + 1] > 0) continue;
     offsetFromSurface(positions, normals, i, RAY_ORIGIN_OFFSET_IN_SPACINGS * spacing, origin);
+    if (normals[3 * i + 1] > 0) {
+      // An upward-facing surfel drips only at a dead end, where its face
+      // ends at an edge too sharp for water to follow round. The drop falls
+      // from just past the edge: one step down the face from the surfel.
+      if (!stepDownhill(normals, i, EDGE_STEP_IN_SPACINGS * spacing, origin)) continue;
+    }
     const hit = caster.firstHit(origin, DOWN);
     if (!hit) continue;
     triangleNormal(mesh, hit.triangle, faceNormal);
@@ -90,7 +126,7 @@ export function precomputeDripLandings(
     [flowQuantityNames.dripLanding]: {
       data: findDripLandings(mesh, surfels, contents.manifest.spacing, caster),
       components: 1,
-      description: 'Surfel that water dripping straight down from each sideways- or downward-facing surfel lands on; -1 where it leaves the mesh or the surfel faces up.',
+      description: 'Surfel that water dripping straight down from each surfel lands on (for upward-facing surfels, from one step past the edge of the face); -1 where it leaves the mesh or the surfel faces straight up.',
     },
   };
 }

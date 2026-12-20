@@ -51,7 +51,8 @@ describe('findDripLandings', () => {
     for (let i = 0; i < surfels.count; i++) {
       const y = surfels.positions[3 * i + 1];
       const ny = surfels.normals[3 * i + 1];
-      if (ny > 0) expect(landing[i]).toBe(NO_LANDING);
+      // Surfels facing straight up never drip.
+      if (ny > 0.9999) expect(landing[i]).toBe(NO_LANDING);
       if (ny < -0.9999 && Math.abs(y - slabBottom) < 1e-5) {
         slabDrips++;
         const j = landing[i];

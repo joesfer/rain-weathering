@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCone, createRodIntoCylinder, createSphere, sphereScene, type RodVariant } from '../mesh/sanityScenes.ts';
+import { createCone, createConeOnPost, createRodIntoCylinder, createSphere, sphereScene, type RodVariant } from '../mesh/sanityScenes.ts';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
 import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../surfels/sampling.ts';
@@ -10,9 +10,9 @@ import { routeRain, uniformRain, type RoutedWater } from './routing.ts';
 
 /**
  * Flow on scenes whose answer is known by hand (src/mesh/sanityScenes.ts).
- * Tests marked `it.fails` record a known defect: they assert the correct
- * behaviour, fail today, and vitest reports them when they start passing, so
- * whoever fixes the defect turns them into plain tests.
+ * A test marked `it.fails` records a known defect: it asserts the correct
+ * behaviour, fails today, and vitest reports it when it starts passing, so
+ * whoever fixes the defect turns it into a plain test.
  */
 
 const spacing = 0.02;
@@ -161,12 +161,32 @@ describe('flow on a cone', { timeout: 30_000 }, () => {
     expect(s.routed.leaving / s.routed.rainTotal).toBeCloseTo(1, 9);
   });
 
-  // Known defect: where the sides meet the base at less than 60°, the edge
-  // counts as the two faces of a thin part, so water can't wrap round it and
-  // pools along it. Measured 2026-12-20 on a 45° cone: all of the rain pools.
-  it.fails('runs a 45° cone\'s water off the base edge', () => {
+  // Where the side meets the base at less than 60°, the edge counts as the
+  // two faces of a thin part, so water can't wrap round it. Until dead ends
+  // dripped, all of the rain pooled along the rim (measured 2026-12-20).
+  it('runs a 45° cone\'s water off the base edge', () => {
     const s = scene('cone-1', () => createCone(1));
     expect(s.routed.leaving / s.routed.rainTotal).toBeGreaterThan(0.99);
+  });
+});
+
+describe('flow on a 45° cone on a post above a plate', { timeout: 30_000 }, () => {
+  it('drips all of the cone\'s rain from its rim onto the plate, in a ring just outside it', () => {
+    const s = scene('cone-on-post', createConeOnPost);
+    const { graph: g, surfels: { positions: p }, routed } = s;
+    let onCone = 0, landed = 0, inRing = 0;
+    for (let i = 0; i < g.fate.length; i++) {
+      if (p[3 * i + 1] > 0.6 + 1e-4) onCone += s.rain[i];
+      if (g.fate[i] !== SurfelFate.drip || !(p[3 * i + 1] > 0.6 - 1e-4)) continue;
+      const j = g.targets[g.offsets[i]];
+      if (Math.abs(p[3 * j + 1]) > 1e-4) continue;
+      landed += routed.accumulated[i];
+      const radius = Math.hypot(p[3 * j], p[3 * j + 2]);
+      if (radius > 0.98 && radius < 1.1) inRing += routed.accumulated[i];
+    }
+    expect(onCone).toBeCloseTo(Math.PI, 1);
+    expect(landed / onCone).toBeGreaterThan(0.99);
+    expect(inRing / landed).toBeGreaterThan(0.99);
   });
 });
 
