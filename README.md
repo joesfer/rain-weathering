@@ -46,6 +46,10 @@ node scripts/capture-viewer-frame.mjs "http://127.0.0.1:4181/?cache=cantilever-s
 
 Headless Chrome can't put a WebGPU canvas into a screenshot, so the script presses the page's Save PNG and collects the download. It prints the page's status line and any console errors.
 
+### Diagrams
+
+`python3 scripts/draw-method-diagrams.py <out_dir>` draws the geometry diagrams of the method (sampling, neighbour edges, ray probes, flow partition, drips, creases, field lookup) as SVG.
+
 ## Test scenes
 
 - **Cantilever** (`src/mesh/cantilever.ts`): a slab on a post above a plinth, and a thin plane inclined at 30°. Its geometry gives known answers that the tests check: the slab's top is exposed, its underside sheltered, drips from the underside land on the plinth, and water on the incline runs straight down.
