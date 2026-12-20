@@ -207,10 +207,13 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  *   wraps round a sharp convex edge, or runs from a wall onto the floor,
  *   instead of stopping; it never leaks over an edge alongside its flow.
  * - Where the water surface is level, inside a filled depression or on a
- *   level face, all of it goes one step along the path by which the flood
- *   reached the surfel, which leads to the spill point by the fewest steps.
- *   Inside a full pond that path is only bookkeeping: routing reports the
- *   pond's throughflow at every surfel of it (`pond`).
+ *   level face, there is no slope to follow, and the water moves as a thin
+ *   film: down the film's potential (`levelPotential`) to level neighbours
+ *   and to where the level region drains away, in proportion to the drop.
+ *   That spreads as a sheet towards every way out, instead of single paths
+ *   that merge into tendrils and leave dry divides where the nearest way out
+ *   changes. Inside a full pond the routing is only bookkeeping: routing
+ *   reports the pond's throughflow at every surfel of it (`pond`).
  * - A surfel no flood reaches, on a part with no drip at all, pools.
  *
  * The water surface never rises along an edge, and the sweep order is a
@@ -237,7 +240,7 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   // flood from those surfels back up the way water comes to them, lowest
   // water surface first: through flow neighbours, and from a landing surfel
   // to the surfels dripping onto it. Equal levels go first come, first
-  // served, so a level region floods breadth first. A dripping surfel is
+  // served. A dripping surfel is
   // reached only from its landing: its water falls rather than spreads. If
   // the landing lies in a depression filled above the dripping surfel, the
   // depression's overflow would come straight back, so the surfel is flooded
@@ -277,7 +280,19 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   }
   for (let i = 0; i < count; i++) if (!flooded[i]) fill[i] = y(i);
 
-  // 3. Edges.
+  // 3. Level ground: flooded surfels with no flow neighbour whose water
+  // surface is lower. Water there spreads as a film whose thickness h obeys
+  // div(h³ grad h) = -rain (lubrication theory), so φ = h⁴/4 solves a
+  // Poisson equation, zero where the level region drains away. Solved on the
+  // graph, with one unit of rain per surfel, the flow i → j is the potential
+  // drop φ_i - φ_j, and it carries every surfel's rain exactly. A surfel
+  // drains the level if it isn't level itself and its water leaves the
+  // level: a dripping surfel whose drop lands back at the same water surface
+  // doesn't.
+  const drainsLevel = (j: number) => !drips[j] || dripLanding[j] === NO_LANDING || fill[dripLanding[j]] < fill[j];
+  const potential = levelPotential(count, flowOffsets, flowIndices, fill, drips, flooded, drainsLevel);
+
+  // 4. Edges.
   const fate = new Uint8Array(count);
   const offsets = new Uint32Array(count + 1);
   const targets: number[] = [];
@@ -285,8 +300,11 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   const candidates: number[] = [];
   const weights: number[] = [];
 
-  /** Passes the water on: all to the steepest candidate, or split by (tan β_i)^p. */
-  const emit = () => {
+  /**
+   * Passes the water on: all to the steepest candidate, or split by
+   * (tan β_i)^p. On level ground the weights are already the film's flow.
+   */
+  const emit = (level: boolean) => {
     let steepest = 0;
     for (let k = 1; k < weights.length; k++) if (weights[k] > weights[steepest]) steepest = k;
     if (routing === 'single') {
@@ -295,7 +313,7 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
       return;
     }
     const gradient = weights[steepest];
-    const exponent = routing === 'adaptive' ? partitionExponent(gradient) : GENTLEST_PARTITION_EXPONENT;
+    const exponent = level ? 1 : routing === 'adaptive' ? partitionExponent(gradient) : GENTLEST_PARTITION_EXPONENT;
     // Relative to the steepest, so very steep walls can't overflow.
     let total = 0;
     for (let k = 0; k < weights.length; k++) {
@@ -342,15 +360,33 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
         fractions.push(1);
       }
     } else {
-      gatherCandidates(i, neighbourOffsets, neighbourIndices, false);
-      if (candidates.length === 0) gatherCandidates(i, flowOffsets, flowIndices, true);
+      const level = potential[i] > 0;
+      if (potential[i] < 0) {
+        // Level ground that drains only through a drip back into its own
+        // water: one step along the path by which the flood reached it.
+        candidates.length = 0;
+        weights.length = 0;
+        candidates.push(parent[i]);
+        weights.push(1);
+      } else if (level) {
+        // Down the film's potential, to level neighbours and to where the
+        // level region drains away (potential 0).
+        candidates.length = 0;
+        weights.length = 0;
+        for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
+          const j = flowIndices[k];
+          if (fill[j] === fill[i] && potential[j] >= 0 && potential[j] < potential[i] && (potential[j] > 0 || drainsLevel(j))) {
+            candidates.push(j);
+            weights.push(potential[i] - potential[j]);
+          }
+        }
+      } else {
+        gatherCandidates(i, neighbourOffsets, neighbourIndices, false);
+        if (candidates.length === 0) gatherCandidates(i, flowOffsets, flowIndices, true);
+      }
       if (candidates.length > 0) {
         fate[i] = SurfelFate.flow;
-        emit();
-      } else if (parent[i] >= 0) {
-        fate[i] = SurfelFate.flow;
-        targets.push(parent[i]);
-        fractions.push(1);
+        emit(level);
       } else {
         fate[i] = SurfelFate.pool;
       }
@@ -358,7 +394,7 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
     offsets[i + 1] = targets.length;
   }
 
-  // 4. Ponds: connected surfels under standing water at one level.
+  // 5. Ponds: connected surfels under standing water at one level.
   const pond = new Int32Array(count).fill(-1);
   const stack: number[] = [];
   let ponds = 0;
@@ -391,6 +427,94 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   };
 }
 
+/**
+ * The film potential on level ground: for every flooded surfel with no flow
+ * neighbour at a lower water surface, φ_i solves
+ * Σ_j (φ_i - φ_j) = 1 over its flow neighbours j at the same water surface,
+ * with φ = 0 on those that drain the level. Level surfels not connected to
+ * any such neighbour get -1; everything else 0. The system is positive
+ * definite: conjugate gradients with a Jacobi preconditioner.
+ */
+function levelPotential(
+  count: number, offsets: Uint32Array, indices: Uint32Array, fill: Float64Array, drips: Uint8Array, flooded: Uint8Array,
+  drainsLevel: (j: number) => boolean,
+): Float64Array {
+  const potential = new Float64Array(count);
+  const isLevel = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (drips[i] || !flooded[i]) continue;
+    let lower = false;
+    for (let k = offsets[i]; k < offsets[i + 1] && !lower; k++) lower = fill[indices[k]] < fill[i];
+    if (!lower) isLevel[i] = 1;
+  }
+  const isOutlet = (j: number) => !isLevel[j] && drainsLevel(j);
+  // Keep only level surfels connected to an outlet at their level.
+  const unknowns: number[] = [];
+  const isUnknown = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    if (!isLevel[i] || isUnknown[i]) continue;
+    let touches = false;
+    for (let k = offsets[i]; k < offsets[i + 1] && !touches; k++) touches = fill[indices[k]] === fill[i] && isOutlet(indices[k]);
+    if (!touches) continue;
+    isUnknown[i] = 1;
+    const stack = [i];
+    while (stack.length > 0) {
+      const a = stack.pop()!;
+      unknowns.push(a);
+      for (let k = offsets[a]; k < offsets[a + 1]; k++) {
+        const b = indices[k];
+        if (isLevel[b] && !isUnknown[b] && fill[b] === fill[a]) { isUnknown[b] = 1; stack.push(b); }
+      }
+    }
+  }
+  for (let i = 0; i < count; i++) if (isLevel[i] && !isUnknown[i]) potential[i] = -1;
+  const m = unknowns.length;
+  if (m === 0) return potential;
+  // The system over the unknowns alone, in compressed sparse row form.
+  const local = new Int32Array(count).fill(-1);
+  for (let a = 0; a < m; a++) local[unknowns[a]] = a;
+  const diagonal = new Float64Array(m);
+  const rowStart = new Uint32Array(m + 1);
+  const columns: number[] = [];
+  for (let a = 0; a < m; a++) {
+    const i = unknowns[a];
+    for (let k = offsets[i]; k < offsets[i + 1]; k++) {
+      const j = indices[k];
+      if (fill[j] !== fill[i]) continue;
+      if (isUnknown[j]) { diagonal[a]++; columns.push(local[j]); }
+      else if (isOutlet(j)) diagonal[a]++;
+    }
+    rowStart[a + 1] = columns.length;
+  }
+  const column = new Uint32Array(columns);
+  const x = new Float64Array(m), r = new Float64Array(m).fill(1), z = new Float64Array(m), d = new Float64Array(m), q = new Float64Array(m);
+  let rz = 0;
+  for (let a = 0; a < m; a++) { z[a] = 1 / diagonal[a]; d[a] = z[a]; rz += z[a]; }
+  const tolerance = 1e-24 * m;
+  for (let iteration = 0; iteration < 10 * m && rz > tolerance; iteration++) {
+    let dq = 0;
+    for (let a = 0; a < m; a++) {
+      let sum = diagonal[a] * d[a];
+      for (let k = rowStart[a]; k < rowStart[a + 1]; k++) sum -= d[column[k]];
+      q[a] = sum;
+      dq += d[a] * sum;
+    }
+    const alpha = rz / dq;
+    let rzNext = 0;
+    for (let a = 0; a < m; a++) {
+      x[a] += alpha * d[a];
+      r[a] -= alpha * q[a];
+      z[a] = r[a] / diagonal[a];
+      rzNext += r[a] * z[a];
+    }
+    const beta = rzNext / rz;
+    rz = rzNext;
+    for (let a = 0; a < m; a++) d[a] = z[a] + beta * d[a];
+  }
+  for (let a = 0; a < m; a++) potential[unknowns[a]] = x[a];
+  return potential;
+}
+
 /** Whether surfel i has a strictly lower neighbour in one adjacency list. */
 function hasLowerNeighbour(i: number, adjacencyOffsets: Uint32Array, adjacency: Uint32Array, p: Float32Array): boolean {
   for (let k = adjacencyOffsets[i]; k < adjacencyOffsets[i + 1]; k++) {
@@ -401,8 +525,9 @@ function hasLowerNeighbour(i: number, adjacencyOffsets: Uint32Array, adjacency: 
 
 /**
  * A topological order of the edges (Kahn's algorithm): every surfel comes
- * after all the surfels passing water to it. Every edge leads to a surfel the
- * flood reached earlier, so there is no cycle; a failure here is a bug.
+ * after all the surfels passing water to it. Every edge leads to a lower
+ * water surface, or at the same one down the film's potential or along the
+ * flood's path, so there is no cycle; a failure here is a bug.
  */
 function sweepOrder(count: number, offsets: Uint32Array, targets: Uint32Array): Uint32Array {
   const inflow = new Uint32Array(count);
@@ -428,8 +553,9 @@ class FloodQueue {
   private surfels = new Uint32Array(1024);
   private levels = new Float64Array(1024);
   private stamps = new Float64Array(1024);
-  private next = 0;
   size = 0;
+
+  private next = 0;
 
   push(surfel: number, level: number): void {
     if (this.size === this.surfels.length) this.grow();
