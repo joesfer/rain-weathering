@@ -182,17 +182,13 @@ describe('flow on a rod pushed into a cylinder', { timeout: 30_000 }, () => {
     expect(far).toBeLessThan(0.55);
   });
 
-  it.each(['towards', 'joined'] as const)('lands every drip near where its drop hits (%s)', (variant) => {
+  // The part of the rod inside the cylinder drips inside a closed solid;
+  // the drop hits the inside of the bottom cap, which faces away from it.
+  // Before the landing search was capped at two spacings, it widened until
+  // it found any surfel facing up: on the `away` rod 141 drips landed up to
+  // 32 spacings away, and on the Utah teapot the lid's water, running into
+  // the gap round the lid, landed on the handle and spout roots.
+  it.each(['towards', 'away', 'joined'] as const)('lands every drip near where its drop hits (%s)', (variant) => {
     expect(widestDripSnap(rod(variant))).toBeLessThan(2);
-  });
-
-  // Known defect: the part of the rod inside the cylinder drips inside a
-  // closed solid; the drop hits the inside of the bottom cap, which faces
-  // away from it, and the landing search widens until it finds any surfel
-  // facing up, however far. Measured 2026-12-20: 141 drips, 32 spacings away.
-  // On the Utah teapot the same thing sends the lid's water, which runs into
-  // the gap round the lid, to the handle and spout roots.
-  it.fails('lands every drip near where its drop hits (away)', () => {
-    expect(widestDripSnap(rod('away'))).toBeLessThan(2);
   });
 });
