@@ -281,7 +281,9 @@ b.append(t(X,302,'lies behind the other\'s surface:',size=12)); b.append(t(X,318
 # low points
 b.append(t(40,362,'Low points: nowhere lower to go, even across creases',size=12,weight=500))
 b.append(f'<path d="M 50 380 Q 130 440 210 380" fill="{SURF}" fill-opacity="0.18" stroke="{SURF}"/>')
-b.append(circ(130,410,5,fill=TEAL)); b.append(line(130,410,130,388,c=TEAL,w=1,arrow=True)); b.append(t(230,414,'facing up: pools',size=12))
+b.append(f'<path d="M 50 380 Q 130 440 210 380 Z" fill="{BLUE}" fill-opacity="0.22" stroke="none"/>')
+b.append(line(200,380,222,394,c=BLUE,w=1.4,arrow=True))
+b.append(circ(130,410,5,fill=TEAL)); b.append(line(130,410,130,388,c=TEAL,w=1,arrow=True)); b.append(t(230,414,'facing up: fills to its rim and spills',size=12))
 b.append(f'<path d="M 400 380 L 560 380 Q 480 440 400 380 Z" fill="{SURF}" fill-opacity="0.18" stroke="{SURF}"/>')
 b.append(circ(480,410,5,fill=TEAL)); b.append(line(480,416,480,458,c=BLUE,w=1.6,dash='4 4',arrow=True)); b.append(t(580,414,'facing sideways or down: drips',size=12))
 save('Crease crossing and low points.svg',svg(W,H,''.join(b),'Crease crossing and low points'))
