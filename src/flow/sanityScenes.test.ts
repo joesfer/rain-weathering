@@ -113,7 +113,8 @@ describe('flow on a sphere', { timeout: 30_000 }, () => {
   });
 
   it('carries water from a point straight down its meridian', () => {
-    // Measured 2026-12-20: median 0.8, worst 3 spacings over 40 sources.
+    // Measured 2026-12-20 over 40 sources: median 0.2 spacings downhill
+    // (0.8 by slope).
     const s = sphere();
     const { positions: p } = s.surfels;
     const ring = sphereScene.center[1] + Math.cos((80 * Math.PI) / 180);
@@ -137,15 +138,16 @@ describe('flow on a sphere', { timeout: 30_000 }, () => {
       drifts.push((Math.abs(sum / weight) * Math.sin((80 * Math.PI) / 180)) / spacing);
     }
     drifts.sort((a, b) => a - b);
-    expect(drifts[drifts.length >> 1]).toBeLessThan(2);
+    expect(drifts[drifts.length >> 1]).toBeLessThan(1);
   });
 
-  // Known defect: on steep ground the adaptive routing sends nearly all water
-  // to one neighbour, and paths over random surfels merge into threads with
-  // dry stripes between them. Measured 2026-12-20 at polar 80°, sectors 4.3
-  // spacings wide: coefficient of variation 0.38 (exact routing along the
-  // meridians would give 0.09, the sampling noise of the rain alone).
-  it.fails('spreads the water evenly round the sphere, without stripes', () => {
+  // By-slope (adaptive) routing sends nearly all water to one neighbour on
+  // steep ground, and paths over random surfels merge into threads with dry
+  // stripes between them. Measured 2026-12-20 at polar 80°, sectors 4.3
+  // spacings wide: coefficient of variation 0.38 by slope, 0.13 downhill;
+  // exact routing along the meridians would give 0.09, the sampling noise
+  // of the rain alone.
+  it('spreads the water evenly round the sphere, without stripes', () => {
     const s = sphere();
     const flux = flowAcross(s, s.routed, sphereScene.center[1] + Math.cos((80 * Math.PI) / 180), 72);
     expect(mean(flux) / ((Math.PI * Math.sin((80 * Math.PI) / 180) ** 2) / 72)).toBeCloseTo(1, 1);
