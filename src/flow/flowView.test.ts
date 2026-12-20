@@ -24,10 +24,9 @@ describe('loadFlowView', () => {
     });
 
     const view = (await loadFlowView(cache))!;
-    // Flat tops hold their rain except along their rims, which drain over
-    // the edge; the incline's runs off its lower edge and drips off the
-    // mesh. At this coarse spacing the rims are a large share.
-    expect(view.summary()).toMatch(/6\d\.\d% pooled, 3\d\.\d% off the mesh/);
+    // The cantilever has no depressions: level tops drain across to their
+    // edges, and every drop of rain ends up dripping off the mesh.
+    expect(view.summary()).toMatch(/ 0\.0% pooled, 100\.0% off the mesh/);
     const film = view.attributes.get('flow')!.values().values;
     expect(film.length).toBe(cache.manifest.surfelCount);
 

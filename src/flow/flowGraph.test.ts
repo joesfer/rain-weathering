@@ -56,6 +56,72 @@ describe('buildFlowGraph', () => {
     }
   });
 
+  it('fills a dip in a tilted floor to its rim and spills it downhill', () => {
+    // A floor tilted 5 degrees towards +x, with a dip three spacings deep
+    // upslope of its middle. Its downhill rim faces down, like the rounded
+    // underside of an edge, so water drips off there.
+    const spacing = 0.05;
+    const tilt = (5 * Math.PI) / 180;
+    const surfels = sampleSurfels(floor(1, 10), { spacing, seed: 6 });
+    const dipCentre = [-0.2, 0], dipRadius = 0.15, dipDepth = 3 * spacing;
+    for (let i = 0; i < surfels.count; i++) {
+      const x = surfels.positions[3 * i], z = surfels.positions[3 * i + 2];
+      const r = Math.hypot(x - dipCentre[0], z - dipCentre[1]);
+      const dip = r < dipRadius ? dipDepth * (1 - r / dipRadius) ** 2 : 0;
+      surfels.positions[3 * i + 1] -= Math.tan(tilt) * x + dip;
+      surfels.normals.set(x > 0.5 - spacing ? [0.5, -Math.sqrt(0.75), 0] : [Math.sin(tilt), Math.cos(tilt), 0], 3 * i);
+    }
+    const neighbours = buildNeighbourGraph(surfels, NEIGHBOUR_RADIUS_IN_SPACINGS * spacing);
+    const surface = prepareFlowSurface({
+      count: surfels.count,
+      positions: surfels.positions,
+      normals: surfels.normals,
+      neighbourOffsets: neighbours.offsets,
+      neighbourIndices: neighbours.indices,
+      dripLanding: new Int32Array(surfels.count).fill(NO_LANDING),
+      neighbourRadius: NEIGHBOUR_RADIUS_IN_SPACINGS * spacing,
+    });
+    const x = (i: number) => surfels.positions[3 * i];
+    const y = (i: number) => surfels.positions[3 * i + 1];
+    const centre = Array.from({ length: surfels.count }, (_, i) => i)
+      .reduce((best, i) => (Math.hypot(x(i) - dipCentre[0], surfels.positions[3 * i + 2] - dipCentre[1])
+        < Math.hypot(x(best) - dipCentre[0], surfels.positions[3 * best + 2] - dipCentre[1]) ? i : best));
+
+    for (const routing of ['adaptive', 'multiple', 'single'] as const) {
+      const graph = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
+      // The dip fills to one level: water stands more than a spacing deep at
+      // its bottom, and less deep than the dip, because the tilted rim spills
+      // on its downhill side.
+      const depth = graph.fill[centre] - y(centre);
+      expect(depth).toBeGreaterThan(spacing);
+      expect(depth).toBeLessThan(dipDepth);
+      for (let i = 0; i < surfels.count; i++) {
+        if (graph.fill[i] > y(i)) expect(graph.fill[i]).toBe(graph.fill[centre]);
+      }
+      // Nothing pools; every drop drips off the downhill rim.
+      const routed = routeRain(graph, surfels.areas);
+      expect(routed.pooled.every((water) => water === 0)).toBe(true);
+      expect(Math.abs(routed.leaving - routed.rainTotal) / routed.rainTotal).toBeLessThan(1e-12);
+      // Water from the bottom of the dip leaves over its downhill rim.
+      const fromCentre = new Float64Array(surfels.count);
+      fromCentre[centre] = 1;
+      const path = routeRain(graph, fromCentre).accumulated;
+      for (let i = 0; i < surfels.count; i++) {
+        if (path[i] > 0.5 && x(i) < dipCentre[0] - spacing) expect(graph.fill[i]).toBeGreaterThan(y(i));
+      }
+      expect(Array.from(path).some((w, i) => w > 0.5 && x(i) > dipCentre[0] + dipRadius)).toBe(true);
+      // The full dip is one pond, and every surfel in it shows all the water
+      // passing through: the rain on the pond and on the slope above it.
+      const pondSurfels = Array.from({ length: surfels.count }, (_, i) => i).filter((i) => graph.pond[i] >= 0);
+      expect(new Set(pondSurfels.map((i) => graph.pond[i])).size).toBe(1);
+      expect(pondSurfels).toContain(centre);
+      for (const i of pondSurfels) {
+        expect(routed.accumulated[i]).toBeCloseTo(routed.accumulated[centre], 12);
+        expect(routed.accumulated[i]).toBeGreaterThan(surfels.areas[i]);
+      }
+    }
+  });
+
   it('spreads water on gentle slopes and gathers it on steep ones', () => {
     expect(partitionExponent(0)).toBeCloseTo(1.1, 12);
     expect(partitionExponent(0.5)).toBeCloseTo(5.55, 12);

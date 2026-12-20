@@ -6,8 +6,10 @@ import { NO_LANDING } from './dripLanding.ts';
  * The graph water follows over the surfels, built from the neighbour graph
  * and the drip landings. Gravity is -y.
  *
- * Every edge leads to a surfel later in the sweep order (highest first), so
- * the graph has no cycles and one sweep routes a rain event.
+ * Depressions are filled before routing (priority-flood, Barnes et al. 2014),
+ * so water that reaches a dip fills it to its rim and spills on, as in steady
+ * rain, instead of stopping. Every edge leads to a surfel later in the sweep
+ * order, so the graph has no cycles and one sweep routes a rain event.
  */
 
 /**
@@ -95,12 +97,8 @@ export interface FlowSurfaceInputs {
   readonly neighbourRadius?: number;
 }
 
-/** Flow inputs with what never changes for a mesh: the sweep order and the flow neighbours. */
+/** Flow inputs with what never changes for a mesh: the flow neighbours. */
 export interface FlowSurface extends FlowSurfaceInputs {
-  /** Surfels from highest to lowest; equal heights by increasing index. */
-  readonly order: Uint32Array;
-  /** Each surfel's position in `order`. */
-  readonly rank: Uint32Array;
   /** The surfels water can move to from surfel i are `flowIndices[flowOffsets[i]]` to `flowIndices[flowOffsets[i + 1]]`. */
   readonly flowOffsets: Uint32Array;
   readonly flowIndices: Uint32Array;
@@ -121,34 +119,28 @@ export interface FlowGraph {
   readonly targets: Uint32Array;
   /** Share of a surfel's water each edge carries; a surfel's shares sum to 1. */
   readonly fractions: Float64Array;
+  /**
+   * Height of the water surface at each surfel once every depression is full:
+   * the surfel's own height, or the level at which its depression spills.
+   * `fill[i] - y[i]` is how deep water stands there. Never rises along an edge.
+   */
+  readonly fill: Float64Array;
+  /**
+   * Which full pond each surfel lies in, numbered from 0, or -1 for a surfel
+   * not under standing water. A pond is a connected run of flow neighbours
+   * filled to the same level above their own heights.
+   */
+  readonly pond: Int32Array;
   /** Surfels in sweep order: every edge leads later in it. */
   readonly order: Uint32Array;
 }
 
-/**
- * Orders surfels for the sweep, highest first. Surfels at equal heights,
- * where float32 positions round to the same value, are ordered by how far
- * each lies along its own downhill direction, so water can still cross a
- * tilted run of surfels at one height; any remaining ties by index.
- */
+/** Finds each surfel's flow neighbours, which never change for a mesh. */
 export function prepareFlowSurface(inputs: FlowSurfaceInputs): FlowSurface {
-  const { count, positions: p, normals: n } = inputs;
-  const along = new Float64Array(count);
-  const downhill: [number, number, number] = [0, 0, 0];
-  for (let i = 0; i < count; i++) {
-    downhillDirection(n, i, downhill);
-    along[i] = p[3 * i] * downhill[0] + p[3 * i + 1] * downhill[1] + p[3 * i + 2] * downhill[2];
-  }
-  const order = new Uint32Array(count);
-  for (let i = 0; i < count; i++) order[i] = i;
-  order.sort((a, b) => p[3 * b + 1] - p[3 * a + 1] || along[a] - along[b] || a - b);
-  const rank = new Uint32Array(count);
-  for (let r = 0; r < count; r++) rank[order[r]] = r;
-
   const flow = inputs.neighbourRadius === undefined
     ? { offsets: inputs.neighbourOffsets, indices: inputs.neighbourIndices }
     : flowNeighbours(inputs, inputs.neighbourRadius);
-  return { ...inputs, order, rank, flowOffsets: flow.offsets, flowIndices: flow.indices };
+  return { ...inputs, flowOffsets: flow.offsets, flowIndices: flow.indices };
 }
 
 /**
@@ -191,54 +183,107 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
 /**
  * Builds the flow graph for a choice of routing mode and drip threshold.
  *
- * For each surfel:
+ * First, which surfels drip:
  * - Facing down beyond the drip threshold: drips to its landing surfel, or
  *   off the mesh.
- * - Otherwise its water goes to its strictly lower neighbours, by the slope
- *   to each, tan β_i: the drop over the horizontal distance, from positions
- *   as in terrain models, not from the surfel's normal. In `adaptive` routing
- *   the shares are (tan β_i)^p, with p rising from 1.1 on gentle slopes to
- *   10 at 45° and steeper (MFD-md, Qin et al. 2007). Qin's contour-length
- *   factor is left out: it comes from the eight directions of a grid, and
- *   surfel neighbourhoods have no fixed directions.
+ * - A low point, with no strictly lower neighbour on either side of the
+ *   surface, that faces sideways or down: nothing holds the water, so it
+ *   drips from there, as water clinging round an edge falls from the edge's
+ *   lowest point.
+ *
+ * Water leaves the mesh only where it drips off, so every depression is
+ * filled up to the level at which it would spill on towards there
+ * (priority-flood, Barnes et al. 2014): `fill`. Then every other surfel passes its water on:
+ * - To its neighbours with a strictly lower water surface, by the slope to
+ *   each, tan β_i: the drop in `fill` over the horizontal distance, from
+ *   positions as in terrain models, not from the surfel's normal. In
+ *   `adaptive` routing the shares are (tan β_i)^p, with p rising from 1.1 on
+ *   gentle slopes to 10 at 45° and steeper (MFD-md, Qin et al. 2007). Qin's
+ *   contour-length factor is left out: it comes from the eight directions of
+ *   a grid, and surfel neighbourhoods have no fixed directions.
  * - Neighbours on the surfel's own side of the surface come first. Only a
  *   surfel with no lower neighbour on its own side looks across creases, to
  *   lower flow neighbours on other sides, with the same rule. Water then
  *   wraps round a sharp convex edge, or runs from a wall onto the floor,
  *   instead of stopping; it never leaks over an edge alongside its flow.
- * - With no lower neighbour at all, it is a low point. Facing up, it holds
- *   the water: it pools. Facing sideways or down, nothing holds the water:
- *   it drips from there, as water clinging round an edge falls from the
- *   edge's lowest point.
+ * - Where the water surface is level, inside a filled depression or on a
+ *   level face, all of it goes one step along the path by which the flood
+ *   reached the surfel, which leads to the spill point by the fewest steps.
+ *   Inside a full pond that path is only bookkeeping: routing reports the
+ *   pond's throughflow at every surfel of it (`pond`).
+ * - A surfel no flood reaches, on a part with no drip at all, pools.
  *
- * Every edge leads to a strictly lower surfel, so water never climbs and one
- * sweep from the highest surfel down routes a rain event.
+ * The water surface never rises along an edge, and the sweep order is a
+ * topological order of the edges, so one sweep routes a rain event.
  */
 export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defaultFlowOptions): FlowGraph {
-  const { count, positions: p, normals: n, neighbourOffsets, neighbourIndices, flowOffsets, flowIndices, dripLanding, rank } = surface;
+  const { count, positions: p, normals: n, neighbourOffsets, neighbourIndices, flowOffsets, flowIndices, dripLanding } = surface;
   const minDripDepth = Math.sin((options.dripThresholdDegrees * Math.PI) / 180);
   const routing = options.routing;
+  const y = (i: number) => p[3 * i + 1];
 
+  // 1. Drips.
+  const drips = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    const ny = n[3 * i + 1];
+    if (-ny > minDripDepth) drips[i] = 1;
+    else if (ny <= 0 && !hasLowerNeighbour(i, neighbourOffsets, neighbourIndices, p) && !hasLowerNeighbour(i, flowOffsets, flowIndices, p)) drips[i] = 1;
+    if (drips[i] && dripLanding[i] !== NO_LANDING && !(y(dripLanding[i]) < y(i))) {
+      throw new Error(`Surfel ${i} drips onto surfel ${dripLanding[i]}, which is not below it; rerun the precompute.`);
+    }
+  }
+
+  // 2. Fill depressions. Water leaves the mesh only where it drips off, so
+  // flood from those surfels back up the way water comes to them, lowest
+  // water surface first: through flow neighbours, and from a landing surfel
+  // to the surfels dripping onto it. Equal levels go first come, first
+  // served, so a level region floods breadth first. A dripping surfel is
+  // reached only from its landing: its water falls rather than spreads. If
+  // the landing lies in a depression filled above the dripping surfel, the
+  // depression's overflow would come straight back, so the surfel is flooded
+  // with it.
+  // Surfels dripping onto surfel i: dripSources[dripStart[i]] to dripSources[dripStart[i + 1]].
+  const dripStart = new Uint32Array(count + 1);
+  for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] !== NO_LANDING) dripStart[dripLanding[i] + 1]++;
+  for (let i = 0; i < count; i++) dripStart[i + 1] += dripStart[i];
+  const dripSources = new Uint32Array(dripStart[count]);
+  const filled = dripStart.slice(0, count);
+  for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] !== NO_LANDING) dripSources[filled[dripLanding[i]]++] = i;
+  const fill = new Float64Array(count).fill(Infinity);
+  const parent = new Int32Array(count).fill(-1);
+  const heap = new FloodQueue();
+  for (let i = 0; i < count; i++) if (drips[i] && dripLanding[i] === NO_LANDING) { fill[i] = y(i); heap.push(i, fill[i]); }
+  const flooded = new Uint8Array(count);
+  const reach = (j: number, from: number) => {
+    const level = Math.max(y(j), fill[from]);
+    if (level < fill[j]) {
+      fill[j] = level;
+      parent[j] = from;
+      heap.push(j, level);
+    }
+  };
+  while (heap.size > 0) {
+    const i = heap.pop();
+    if (flooded[i]) continue;
+    flooded[i] = 1;
+    for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
+      const j = flowIndices[k];
+      if (!flooded[j] && !drips[j]) reach(j, i);
+    }
+    for (let k = dripStart[i]; k < dripStart[i + 1]; k++) {
+      const j = dripSources[k];
+      if (!flooded[j]) reach(j, i);
+    }
+  }
+  for (let i = 0; i < count; i++) if (!flooded[i]) fill[i] = y(i);
+
+  // 3. Edges.
   const fate = new Uint8Array(count);
   const offsets = new Uint32Array(count + 1);
   const targets: number[] = [];
   const fractions: number[] = [];
   const candidates: number[] = [];
   const weights: number[] = [];
-
-  const drip = (i: number) => {
-    const landing = dripLanding[i];
-    if (landing === NO_LANDING) {
-      fate[i] = SurfelFate.dripOffMesh;
-      return;
-    }
-    if (rank[landing] <= rank[i]) {
-      throw new Error(`Surfel ${i} drips onto surfel ${landing}, which is not below it; rerun the precompute.`);
-    }
-    fate[i] = SurfelFate.drip;
-    targets.push(landing);
-    fractions.push(1);
-  };
 
   /** Passes the water on: all to the steepest candidate, or split by (tan β_i)^p. */
   const emit = () => {
@@ -266,17 +311,18 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   };
 
   /**
-   * Fills `candidates` with surfel i's strictly lower neighbours from one
-   * adjacency list and `weights` with the slope to each, tan β. With
-   * `acrossCreases`, only neighbours on another side of the surface count.
+   * Fills `candidates` with surfel i's neighbours from one adjacency list
+   * whose water surface is strictly lower, and `weights` with the slope to
+   * each, tan β. With `acrossCreases`, only neighbours on another side of the
+   * surface count.
    */
   const gatherCandidates = (i: number, adjacencyOffsets: Uint32Array, adjacency: Uint32Array, acrossCreases: boolean) => {
     candidates.length = 0;
     weights.length = 0;
     for (let k = adjacencyOffsets[i]; k < adjacencyOffsets[i + 1]; k++) {
       const j = adjacency[k];
-      const drop = p[3 * i + 1] - p[3 * j + 1];
-      if (!(drop > 0) || rank[j] <= rank[i]) continue;
+      const drop = fill[i] - fill[j];
+      if (!(drop > 0)) continue;
       if (acrossCreases && normalsAgree(n, i, n, j)) continue;
       const dx = p[3 * j] - p[3 * i], dz = p[3 * j + 2] - p[3 * i + 2];
       const horizontal = Math.max(Math.hypot(dx, dz), VERTICAL_CHORD * drop);
@@ -286,44 +332,140 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
   };
 
   for (let i = 0; i < count; i++) {
-    const ny = n[3 * i + 1];
-
-    if (-ny > minDripDepth) {
-      drip(i);
-      offsets[i + 1] = targets.length;
-      continue;
-    }
-
-    fate[i] = SurfelFate.pool;
-    gatherCandidates(i, neighbourOffsets, neighbourIndices, false);
-    if (candidates.length === 0) gatherCandidates(i, flowOffsets, flowIndices, true);
-    if (candidates.length > 0) {
-      fate[i] = SurfelFate.flow;
-      emit();
-    } else if (ny <= 0) {
-      drip(i);
+    if (drips[i]) {
+      const landing = dripLanding[i];
+      if (landing === NO_LANDING) {
+        fate[i] = SurfelFate.dripOffMesh;
+      } else {
+        fate[i] = SurfelFate.drip;
+        targets.push(landing);
+        fractions.push(1);
+      }
+    } else {
+      gatherCandidates(i, neighbourOffsets, neighbourIndices, false);
+      if (candidates.length === 0) gatherCandidates(i, flowOffsets, flowIndices, true);
+      if (candidates.length > 0) {
+        fate[i] = SurfelFate.flow;
+        emit();
+      } else if (parent[i] >= 0) {
+        fate[i] = SurfelFate.flow;
+        targets.push(parent[i]);
+        fractions.push(1);
+      } else {
+        fate[i] = SurfelFate.pool;
+      }
     }
     offsets[i + 1] = targets.length;
   }
 
+  // 4. Ponds: connected surfels under standing water at one level.
+  const pond = new Int32Array(count).fill(-1);
+  const stack: number[] = [];
+  let ponds = 0;
+  for (let seed = 0; seed < count; seed++) {
+    if (pond[seed] >= 0 || !(fill[seed] > y(seed))) continue;
+    pond[seed] = ponds;
+    stack.push(seed);
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
+        const j = flowIndices[k];
+        if (pond[j] < 0 && fill[j] === fill[i] && fill[j] > y(j)) {
+          pond[j] = ponds;
+          stack.push(j);
+        }
+      }
+    }
+    ponds++;
+  }
+
+  const targetArray = new Uint32Array(targets);
   return {
     fate,
     offsets,
-    targets: new Uint32Array(targets),
+    targets: targetArray,
     fractions: new Float64Array(fractions),
-    order: surface.order,
+    fill,
+    pond,
+    order: sweepOrder(count, offsets, targetArray),
   };
 }
 
+/** Whether surfel i has a strictly lower neighbour in one adjacency list. */
+function hasLowerNeighbour(i: number, adjacencyOffsets: Uint32Array, adjacency: Uint32Array, p: Float32Array): boolean {
+  for (let k = adjacencyOffsets[i]; k < adjacencyOffsets[i + 1]; k++) {
+    if (p[3 * adjacency[k] + 1] < p[3 * i + 1]) return true;
+  }
+  return false;
+}
+
 /**
- * Gravity (0, -1, 0) projected onto surfel i's tangent plane, normalised;
- * zero for a surfel facing straight up or down.
+ * A topological order of the edges (Kahn's algorithm): every surfel comes
+ * after all the surfels passing water to it. Every edge leads to a surfel the
+ * flood reached earlier, so there is no cycle; a failure here is a bug.
  */
-function downhillDirection(normals: Float32Array, i: number, out: [number, number, number]): void {
-  const nx = normals[3 * i], ny = normals[3 * i + 1], nz = normals[3 * i + 2];
-  const slope = Math.sqrt(Math.max(0, 1 - ny * ny));
-  const scale = slope > 0 ? 1 / slope : 0;
-  out[0] = ny * nx * scale;
-  out[1] = (ny * ny - 1) * scale;
-  out[2] = ny * nz * scale;
+function sweepOrder(count: number, offsets: Uint32Array, targets: Uint32Array): Uint32Array {
+  const inflow = new Uint32Array(count);
+  for (let k = 0; k < targets.length; k++) inflow[targets[k]]++;
+  const order = new Uint32Array(count);
+  let head = 0, tail = 0;
+  for (let i = 0; i < count; i++) if (inflow[i] === 0) order[tail++] = i;
+  while (head < tail) {
+    const i = order[head++];
+    for (let k = offsets[i]; k < offsets[i + 1]; k++) {
+      if (--inflow[targets[k]] === 0) order[tail++] = targets[k];
+    }
+  }
+  if (tail < count) throw new Error(`The flow graph has a cycle through ${count - tail} surfels.`);
+  return order;
+}
+
+/**
+ * A binary min-heap of surfels keyed by water level; equal levels come out
+ * in the order they went in. A surfel can be in it more than once.
+ */
+class FloodQueue {
+  private surfels = new Uint32Array(1024);
+  private levels = new Float64Array(1024);
+  private stamps = new Float64Array(1024);
+  private next = 0;
+  size = 0;
+
+  push(surfel: number, level: number): void {
+    if (this.size === this.surfels.length) this.grow();
+    let c = this.size++;
+    const stamp = this.next++;
+    while (c > 0) {
+      const up = (c - 1) >> 1;
+      if (this.levels[up] < level || (this.levels[up] === level && this.stamps[up] < stamp)) break;
+      this.surfels[c] = this.surfels[up]; this.levels[c] = this.levels[up]; this.stamps[c] = this.stamps[up];
+      c = up;
+    }
+    this.surfels[c] = surfel; this.levels[c] = level; this.stamps[c] = stamp;
+  }
+
+  pop(): number {
+    const top = this.surfels[0];
+    const n = --this.size;
+    const surfel = this.surfels[n], level = this.levels[n], stamp = this.stamps[n];
+    let c = 0;
+    for (;;) {
+      let child = 2 * c + 1;
+      if (child >= n) break;
+      if (child + 1 < n && (this.levels[child + 1] < this.levels[child]
+        || (this.levels[child + 1] === this.levels[child] && this.stamps[child + 1] < this.stamps[child]))) child++;
+      if (level < this.levels[child] || (level === this.levels[child] && stamp < this.stamps[child])) break;
+      this.surfels[c] = this.surfels[child]; this.levels[c] = this.levels[child]; this.stamps[c] = this.stamps[child];
+      c = child;
+    }
+    this.surfels[c] = surfel; this.levels[c] = level; this.stamps[c] = stamp;
+    return top;
+  }
+
+  private grow(): void {
+    const size = 2 * this.surfels.length;
+    const surfels = new Uint32Array(size); surfels.set(this.surfels); this.surfels = surfels;
+    const levels = new Float64Array(size); levels.set(this.levels); this.levels = levels;
+    const stamps = new Float64Array(size); stamps.set(this.stamps); this.stamps = stamps;
+  }
 }
