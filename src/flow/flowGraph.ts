@@ -125,6 +125,12 @@ export interface FlowGraph {
    * `fill[i] - y[i]` is how deep water stands there. Never rises along an edge.
    */
   readonly fill: Float64Array;
+  /**
+   * Which full pond each surfel lies in, numbered from 0, or -1 for a surfel
+   * not under standing water. A pond is a connected run of flow neighbours
+   * filled to the same level above their own heights.
+   */
+  readonly pond: Int32Array;
   /** Surfels in sweep order: every edge leads later in it. */
   readonly order: Uint32Array;
 }
@@ -203,6 +209,8 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  * - Where the water surface is level, inside a filled depression or on a
  *   level face, all of it goes one step along the path by which the flood
  *   reached the surfel, which leads to the spill point by the fewest steps.
+ *   Inside a full pond that path is only bookkeeping: routing reports the
+ *   pond's throughflow at every surfel of it (`pond`).
  * - A surfel no flood reaches, on a part with no drip at all, pools.
  *
  * The water surface never rises along an edge, and the sweep order is a
@@ -350,6 +358,27 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
     offsets[i + 1] = targets.length;
   }
 
+  // 4. Ponds: connected surfels under standing water at one level.
+  const pond = new Int32Array(count).fill(-1);
+  const stack: number[] = [];
+  let ponds = 0;
+  for (let seed = 0; seed < count; seed++) {
+    if (pond[seed] >= 0 || !(fill[seed] > y(seed))) continue;
+    pond[seed] = ponds;
+    stack.push(seed);
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
+        const j = flowIndices[k];
+        if (pond[j] < 0 && fill[j] === fill[i] && fill[j] > y(j)) {
+          pond[j] = ponds;
+          stack.push(j);
+        }
+      }
+    }
+    ponds++;
+  }
+
   const targetArray = new Uint32Array(targets);
   return {
     fate,
@@ -357,6 +386,7 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
     targets: targetArray,
     fractions: new Float64Array(fractions),
     fill,
+    pond,
     order: sweepOrder(count, offsets, targetArray),
   };
 }

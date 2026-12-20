@@ -110,6 +110,15 @@ describe('buildFlowGraph', () => {
         if (path[i] > 0.5 && x(i) < dipCentre[0] - spacing) expect(graph.fill[i]).toBeGreaterThan(y(i));
       }
       expect(Array.from(path).some((w, i) => w > 0.5 && x(i) > dipCentre[0] + dipRadius)).toBe(true);
+      // The full dip is one pond, and every surfel in it shows all the water
+      // passing through: the rain on the pond and on the slope above it.
+      const pondSurfels = Array.from({ length: surfels.count }, (_, i) => i).filter((i) => graph.pond[i] >= 0);
+      expect(new Set(pondSurfels.map((i) => graph.pond[i])).size).toBe(1);
+      expect(pondSurfels).toContain(centre);
+      for (const i of pondSurfels) {
+        expect(routed.accumulated[i]).toBeCloseTo(routed.accumulated[centre], 12);
+        expect(routed.accumulated[i]).toBeGreaterThan(surfels.areas[i]);
+      }
     }
   });
 

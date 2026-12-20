@@ -1,7 +1,11 @@
 import { SurfelFate, type FlowGraph } from './flowGraph.ts';
 
 export interface RoutedWater {
-  /** Water passing through each surfel: its own rain plus everything flowing or dripping in. */
+  /**
+   * Water passing through each surfel: its own rain plus everything flowing
+   * or dripping in. A full pond is one body of water, so each of its surfels
+   * shows the water passing through the whole pond.
+   */
   readonly accumulated: Float64Array;
   /** Water each pool keeps; zero for surfels that pass their water on. */
   readonly pooled: Float64Array;
@@ -39,6 +43,23 @@ export function routeRain(graph: FlowGraph, rain: ArrayLike<number>): RoutedWate
       default:
         for (let k = offsets[i]; k < offsets[i + 1]; k++) accumulated[targets[k]] += water * fractions[k];
     }
+  }
+
+  // A pond's throughflow is what leaves it: the water of its surfels whose
+  // edges lead out of the pond.
+  const { pond } = graph;
+  let ponds = 0;
+  for (let i = 0; i < count; i++) ponds = Math.max(ponds, pond[i] + 1);
+  if (ponds > 0) {
+    const throughflow = new Float64Array(ponds);
+    for (let i = 0; i < count; i++) {
+      if (pond[i] < 0) continue;
+      for (let k = offsets[i]; k < offsets[i + 1]; k++) {
+        if (pond[targets[k]] !== pond[i]) throughflow[pond[i]] += accumulated[i] * fractions[k];
+      }
+      if (fate[i] === SurfelFate.pool) throughflow[pond[i]] += accumulated[i];
+    }
+    for (let i = 0; i < count; i++) if (pond[i] >= 0) accumulated[i] = throughflow[pond[i]];
   }
   return { accumulated, pooled, leaving, rainTotal };
 }

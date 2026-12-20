@@ -197,11 +197,16 @@ export class FlowLines {
 
   /** Rebuilds the segments from a flow graph and the water routed over it. */
   update(graph: FlowGraph, routed: RoutedWater): void {
-    const { fate, offsets, targets, fractions } = graph;
+    const { fate, offsets, targets, fractions, pond } = graph;
     const count = fate.length;
+    // Inside a full pond the water has no direction: its edges are only
+    // bookkeeping, so they are drawn faintest.
+    const withinPond = (i: number, k: number) => pond[i] >= 0 && pond[targets[k]] === pond[i];
     let wettest = 0;
     for (let i = 0; i < count; i++) {
-      for (let k = offsets[i]; k < offsets[i + 1]; k++) wettest = Math.max(wettest, routed.accumulated[i] * fractions[k]);
+      for (let k = offsets[i]; k < offsets[i + 1]; k++) {
+        if (!withinPond(i, k)) wettest = Math.max(wettest, routed.accumulated[i] * fractions[k]);
+      }
     }
     const top = Math.log10(wettest > 0 ? wettest : 1);
     const edges = offsets[count];
@@ -219,7 +224,7 @@ export class FlowLines {
     for (let i = 0; i < count; i++) {
       const rgb = fate[i] === SurfelFate.drip ? DRIP_EDGE_COLOUR : FLOW_EDGE_COLOUR;
       for (let k = offsets[i]; k < offsets[i + 1]; k++) {
-        const water = routed.accumulated[i] * fractions[k];
+        const water = withinPond(i, k) ? 0 : routed.accumulated[i] * fractions[k];
         const t = water > 0 ? 1 + (Math.log10(water) - top) / LINE_DECADES : 0;
         const colour = packColour(rgb[0], rgb[1], rgb[2], Math.max(FAINTEST_LINE, Math.min(1, t)));
         vertex(i, colour);
