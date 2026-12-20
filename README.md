@@ -35,6 +35,17 @@ npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.0005
 
 The Buddha comes from the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/), free for research use with acknowledgement. It isn't committed.
 
+### Capturing frames without a GPU
+
+Chrome renders WebGPU on the CPU through SwiftShader, so the viewer runs on a machine with no GPU:
+
+```sh
+npm run dev -- --port 4181 &
+node scripts/capture-viewer-frame.mjs "http://127.0.0.1:4181/?cache=cantilever-s0.05&mode=field" frame.png
+```
+
+Headless Chrome can't put a WebGPU canvas into a screenshot, so the script presses the page's Save PNG and collects the download. It prints the page's status line and any console errors.
+
 ## Test scenes
 
 - **Cantilever** (`src/mesh/cantilever.ts`): a slab on a post above a plinth, and a thin plane inclined at 30°. Its geometry gives known answers that the tests check: the slab's top is exposed, its underside sheltered, drips from the underside land on the plinth, and water on the incline runs straight down.
