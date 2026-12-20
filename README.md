@@ -35,6 +35,16 @@ npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.0005
 
 The Buddha comes from the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/), free for research use with acknowledgement. It isn't committed.
 
+### The Stanford dragon and the Utah teapot
+
+```sh
+scripts/download-stanford-dragon.sh
+npm run precompute -- meshes/dragon_recon/dragon_vrip.ply --spacing 0.001
+npm run precompute -- teapot --spacing 0.002
+```
+
+The dragon comes from the same repository and on the same terms. Where graphics.stanford.edu can't be reached, the script takes Stanford's files from the npm package `stanford-dragon`, which ships them unchanged. The teapot is built in code (`src/mesh/teapot.ts`), so it needs no download. Both are about 0.2 units across, like the Buddha, but the teapot is bulkier: at spacing 0.001 the dragon has 45,000 surfels and the teapot 133,000.
+
 ### Capturing frames without a GPU
 
 Chrome renders WebGPU on the CPU through SwiftShader, so the viewer runs on a machine with no GPU:
@@ -54,6 +64,8 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 - **Cantilever** (`src/mesh/cantilever.ts`): a slab on a post above a plinth, and a thin plane inclined at 30°. Its geometry gives known answers that the tests check: the slab's top is exposed, its underside sheltered, drips from the underside land on the plinth, and water on the incline runs straight down.
 - **Happy Buddha**: a real scan with robes and overhangs, for judging results by eye.
+- **Stanford dragon**: a second scan, with scales, horns and a coiled body; thin parts and deep folds the Buddha lacks.
+- **Utah teapot**: smooth Bezier patches with no scan noise, so any pattern on it comes from the method, not from dimples in a scan. The spout and handle pass through the body without being joined to it, as in the original.
 
 ## Surfels
 

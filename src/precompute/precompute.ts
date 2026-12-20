@@ -1,7 +1,7 @@
 /**
  * Precomputes a surfel cache for a mesh.
  *
- *   npm run precompute -- <cantilever | path/to/mesh.ply> --spacing <s>
+ *   npm run precompute -- <cantilever | teapot | path/to/mesh.ply> --spacing <s>
  *     [--seed <n>] [--visibility-rays <n>] [--rain-rays <n>]
  *
  * `--visibility-rays` sets the rays per surfel for sky visibility and
@@ -19,6 +19,7 @@ import { writeCache, writeCacheIndex } from '../cache/writeCache.ts';
 import { precomputeDripLandings } from '../flow/dripLanding.ts';
 import { createCantilever } from '../mesh/cantilever.ts';
 import { parsePly } from '../mesh/loadPly.ts';
+import { createTeapot } from '../mesh/teapot.ts';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
 import { precomputeRain, RAYS_PER_RAIN_DIRECTION, SKY_VISIBILITY_RAYS } from '../rain/rainPrecompute.ts';
 import { precomputeSurfels } from './surfelPrecompute.ts';
@@ -27,6 +28,7 @@ const CACHE_ROOT = 'public/cache';
 
 async function loadMesh(source: string): Promise<{ name: string; mesh: TriangleMesh }> {
   if (source === 'cantilever') return { name: 'cantilever', mesh: createCantilever() };
+  if (source === 'teapot') return { name: 'teapot', mesh: createTeapot() };
   if (extname(source).toLowerCase() !== '.ply') throw new Error(`Only PLY meshes are supported: ${source}`);
   const bytes = await readFile(source);
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -50,7 +52,7 @@ async function main(): Promise<void> {
   const raysPerRainDirection = Number(values['rain-rays']);
   const positiveInteger = (n: number) => Number.isInteger(n) && n > 0;
   if (!source || !(spacing > 0) || !Number.isInteger(seed) || !positiveInteger(skyVisibilityRays) || !positiveInteger(raysPerRainDirection)) {
-    throw new Error('Usage: npm run precompute -- <cantilever | mesh.ply> --spacing <s> [--seed <n>] [--visibility-rays <n>] [--rain-rays <n>]');
+    throw new Error('Usage: npm run precompute -- <cantilever | teapot | mesh.ply> --spacing <s> [--seed <n>] [--visibility-rays <n>] [--rain-rays <n>]');
   }
 
   const started = performance.now();
