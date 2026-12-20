@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "precompute": "tsx src/precompute/precompute.ts"
+    "precompute": "tsx src/precompute/precompute.ts",
+    "diagrams": "sh scripts/draw-diagrams.sh docs/diagrams"
   },
   "repository": {
     "type": "git",

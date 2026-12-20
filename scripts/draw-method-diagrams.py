@@ -31,14 +31,58 @@ def poly(pts,fill=SURF,op=0.18,stroke=SURF,w=1):
     return f'<polygon points="{p}" fill="{fill}" fill-opacity="{op}" stroke="{stroke}" stroke-width="{w}"/>'
 def save(name,s): open(OUT+name,'w').write(s)
 
-# 1. Surfel sampling
+# 1. Surfel sampling: one seeded stream of candidates, read twice
 random.seed(3)
-W,H=720,360; b=[]
-b.append(t(30,28,'Candidates: dense, uniform by area',weight=500)); b.append(t(390,28,'Surfels: accepted unless one lies within s',weight=500))
-box=(30,45,330,330); box2=(390,45,690,330)
-cand=[(random.uniform(0,300),random.uniform(0,285)) for _ in range(900)]
-b.append(f'<path d="'+''.join(f'M{box[0]+x:.0f} {box[1]+y:.0f}h0' for x,y in cand)+f'" stroke="{INK}" stroke-width="2.6" stroke-linecap="round" opacity="0.7"/>')
-s=34; acc=[]
+W,H=780,560; b=[]
+# The stream: candidates exist one at a time, made from three random numbers each.
+b.append(t(30,28,'One seeded stream of candidates, generated one at a time and never stored',weight=500))
+sx=30; sy=44; tw=46
+for k in range(12):
+    x=sx+k*(tw+6)
+    b.append(f'<rect x="{x}" y="{sy}" width="{tw}" height="26" rx="4" fill="none" stroke="{INK}" stroke-width="1"/>')
+    b.append(t(x+tw/2,sy+17,f'c{k+1}','middle',size=12))
+b.append(t(sx+12*(tw+6)+4,sy+17,'… cN',size=12))
+b.append(t(30,sy+46,'Each candidate takes 3 random numbers: one picks a triangle by inverting the cumulative area table (binary search),',size=12))
+b.append(t(30,sy+62,'two pick a point in it (square-root-warped barycentrics). N = 16 per spacing² of surface. The same seed replays the same stream.',size=12))
+# arrows to the two passes
+b.append(line(190,sy+74,190,148,c=INK,arrow=True)); b.append(line(580,sy+74,580,148,c=INK,arrow=True))
+b.append(t(198,134,'read once',size=12)); b.append(t(588,134,'same seed, read again',size=12))
+box=(30,190,350,475); box2=(420,190,740,475)
+b.append(f'<clipPath id="clip1"><rect x="{box[0]}" y="{box[1]}" width="{box[2]-box[0]}" height="{box[3]-box[1]}"/></clipPath>')
+cand=[(random.uniform(0,320),random.uniform(0,285)) for _ in range(900)]
+s=34
+# Pass 1: dart throwing, shown part-way through the stream
+M=260; acc=[]
+for x,y in cand[:M]:
+    if all((x-a)**2+(y-c)**2>=s*s for a,c in acc): acc.append((x,y))
+nxt_acc=nxt_rej=None
+for x,y in cand[M:]:
+    blocked=[(a,c) for a,c in acc if (x-a)**2+(y-c)**2<s*s]
+    if blocked and nxt_rej is None and 60<x<260 and 60<y<230: nxt_rej=((x,y),min(blocked,key=lambda p:(p[0]-x)**2+(p[1]-y)**2))
+    if not blocked and nxt_acc is None and 40<x<280 and 40<y<250: nxt_acc=(x,y)
+    if nxt_acc and nxt_rej: break
+b.append(t(box[0],box[1]-24,'Pass 1: dart throwing',weight=500)); b.append(t(box[0],box[1]-8,'accept or reject each candidate as it arrives',size=12))
+b.append(f'<rect x="{box[0]}" y="{box[1]}" width="{box[2]-box[0]}" height="{box[3]-box[1]}" fill="none" stroke="{INK}" stroke-width="0.6" opacity="0.4"/>')
+(rx,ry),(bx,by)=nxt_rej
+gx0=math.floor(rx/s)*s; gy0=math.floor(ry/s)*s
+for i in range(-1,3):
+    b.append(line(box[0]+gx0+i*s,box[1]+gy0-s,box[0]+gx0+i*s,box[1]+gy0+2*s,c=INK,w=0.6,op=0.5))
+    b.append(line(box[0]+gx0-s,box[1]+gy0+i*s,box[0]+gx0+2*s,box[1]+gy0+i*s,c=INK,w=0.6,op=0.5))
+b.append('<g clip-path="url(#clip1)">'+''.join(circ(box[0]+x,box[1]+y,s,fill=TEAL,op=0.06) for x,y in acc)+'</g>')
+for x,y in acc:
+    b.append(circ(box[0]+x,box[1]+y,4.5,fill=TEAL,stroke='#fff',w=1))
+b.append(line(box[0]+rx,box[1]+ry,box[0]+bx,box[1]+by,c=CORAL,w=1.2,dash='3 2'))
+d=5; X,Y=box[0]+rx,box[1]+ry
+b.append(line(X-d,Y-d,X+d,Y+d,c=CORAL,w=2.2)); b.append(line(X-d,Y+d,X+d,Y-d,c=CORAL,w=2.2))
+b.append(t(X+9,Y-7,'rejected: a surfel within s',size=11,fill=CORAL))
+ax,ay=nxt_acc; X,Y=box[0]+ax,box[1]+ay
+b.append(circ(X,Y,s,stroke=BLUE,w=1.2,dash='4 3')); b.append(circ(X,Y,5,fill=BLUE,stroke='#fff',w=1))
+b.append(t(X,Y+s+14,'accepted: joins the surfels','middle',size=11,fill=BLUE))
+b.append(t(box[0],box[3]+18,f'Part-way: {len(acc)} surfels from the first {M} candidates.',size=11))
+b.append(t(box[0],box[3]+33,'Shaded discs have radius s. Only the 9 grid cells',size=11))
+b.append(t(box[0],box[3]+48,'(27 in 3D) around a candidate are searched.',size=11))
+# Pass 2: replay, assign each candidate to its nearest surfel
+acc=[]
 for x,y in cand:
     if all((x-a)**2+(y-c)**2>=s*s for a,c in acc): acc.append((x,y))
 owner=[min(range(len(acc)),key=lambda k:(x-acc[k][0])**2+(y-acc[k][1])**2) for x,y in cand]
@@ -47,15 +91,14 @@ col=[]
 for k,(x,y) in enumerate(acc):
     used={col[j] for j in range(k) if (acc[j][0]-x)**2+(acc[j][1]-y)**2<(2.3*s)**2}
     col.append(next((c for c in pal if c not in used),pal[k%5]))
+b.append(t(box2[0],box2[1]-24,'Pass 2: areas',weight=500)); b.append(t(box2[0],box2[1]-8,'give each replayed candidate to its nearest surfel',size=12))
 for cc in pal:
     pts=[(x,y) for (x,y),o in zip(cand,owner) if col[o]==cc]
-    b.append(f'<path d="'+''.join(f'M{box2[0]+x:.0f} {box2[1]+y:.0f}h0' for x,y in pts)+f'" stroke="{cc}" stroke-width="2.6" stroke-linecap="round" opacity="0.55"/>')
+    b.append(f'<path d="'+''.join(f'M{box2[0]+x:.0f} {box2[1]+y:.0f}h0' for x,y in pts)+f'" stroke="{cc}" stroke-width="3" stroke-linecap="round" opacity="0.7"/>')
 for k,(x,y) in enumerate(acc): b.append(circ(box2[0]+x,box2[1]+y,4.5,fill=col[k],stroke='#fff',w=1))
-cx,cy=min(acc,key=lambda p:(p[0]-150)**2+(p[1]-140)**2)
-b.append(circ(box2[0]+cx,box2[1]+cy,s,stroke=INK,w=1.2,dash='4 3'))
-b.append(line(box2[0]+cx,box2[1]+cy,box2[0]+cx+s,box2[1]+cy,c=INK))
-b.append(t(box2[0]+cx+s/2,box2[1]+cy-5,'s','middle'))
-b.append(t(30,352,'Right: each candidate dot takes the colour of its nearest surfel. A surfel\'s area is its share of the candidates.',size=12))
+b.append(t(box2[0],box2[3]+18,f'All {len(acc)} surfels. Each colour is one surfel\'s candidates:',size=11))
+b.append(t(box2[0],box2[3]+33,'its Voronoi cell on the surface, by Monte Carlo.',size=11))
+b.append(t(box2[0],box2[3]+48,'Area = candidates owned × mesh area ÷ N.',size=11))
 save('Surfel sampling.svg',svg(W,H,''.join(b),'Surfel sampling'))
 
 # 2. Neighbour edges, same-side rule (cross-section of a thin slab)
