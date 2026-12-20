@@ -231,32 +231,44 @@ describe('flow on the cantilever', () => {
     expect(besidePost.some((i) => routed.accumulated[i] > 0.5)).toBe(true);
   });
 
-  it('drains level faces across to their edges along the shortest path, never pooling', () => {
+  it('drains level faces to all their edges as a spreading film, never pooling', () => {
     const flat = surfelsWhere((i) => surfels.normals[3 * i + 1] > 0.9999);
     const reach = (i: number) => Math.max(Math.abs(x(i)), Math.abs(z(i)));
     const slabHalf = slab.size[0] / 2;
     const plinthHalf = plinth.size[0] / 2;
-    // Two spacings in from every edge, the faces are level: nowhere is lower,
-    // so each surfel passes all its water to one neighbour at the same
-    // height, one step nearer the edge.
+    const isSlabTop = (i: number) => y(i) > slabBottom;
+    // Two spacings in from every edge the faces are level: nowhere is lower,
+    // so water follows the film's potential, spreading to several neighbours
+    // at the same height.
     const interior = flat.filter((i) => (Math.abs(y(i) - plinthTop) < 1e-5 && reach(i) < plinthHalf - 2 * spacing)
-      || (y(i) > slabBottom && reach(i) < slabHalf - 2 * spacing));
+      || (isSlabTop(i) && reach(i) < slabHalf - 2 * spacing));
     expect(interior.length).toBeGreaterThan(1000);
+    let edges = 0;
     for (const i of interior) {
       expect(graph.fate[i]).toBe(SurfelFate.flow);
-      expect(graph.offsets[i + 1] - graph.offsets[i]).toBe(1);
-      const j = graph.targets[graph.offsets[i]];
-      expect(y(j)).toBe(y(i));
       expect(graph.fill[i]).toBe(y(i));
+      for (let k = graph.offsets[i]; k < graph.offsets[i + 1]; k++) expect(y(graph.targets[k])).toBe(y(i));
+      edges += graph.offsets[i + 1] - graph.offsets[i];
     }
-    // Starting at the middle of the slab top, water reaches the edge in
-    // roughly as many steps as a straight line would take.
-    const middle = interior.filter((i) => y(i) > slabBottom).reduce((best, i) => (reach(i) < reach(best) ? i : best));
-    let steps = 0;
-    for (let i = middle; reach(i) < slabHalf - 2 * spacing; i = graph.targets[graph.offsets[i]]) steps++;
-    expect(steps * spacing).toBeLessThan(2.5 * slabHalf);
+    expect(edges / interior.length).toBeGreaterThan(2);
+
+    // Under uniform rain a film on a level square drains smoothly towards
+    // every edge, curving into the corners: the diagonals, where the nearest
+    // edge changes, are not divides. Along them a surfel carries nearly as
+    // much water as one at the same distance from the edge elsewhere.
+    const routed = routeRain(graph, uniformRain(surfels.normals, surfels.areas));
+    const water = (i: number) => routed.accumulated[i] / surfels.areas[i];
+    const band = (i: number) => slabHalf - reach(i) > 3 * spacing && slabHalf - reach(i) < 6 * spacing;
+    const offDiagonal = (i: number) => Math.abs(Math.abs(x(i)) - Math.abs(z(i)));
+    const mean = (list: number[]) => list.reduce((sum, i) => sum + water(i), 0) / list.length;
+    const slabBand = interior.filter((i) => isSlabTop(i) && band(i));
+    const onDiagonals = slabBand.filter((i) => offDiagonal(i) < 1.5 * spacing);
+    const away = slabBand.filter((i) => offDiagonal(i) > 4 * spacing);
+    expect(onDiagonals.length).toBeGreaterThan(10);
+    expect(mean(onDiagonals) / mean(away)).toBeGreaterThan(0.6);
+
     // At the rim, the face beyond the edge is lower.
-    const rim = flat.filter((i) => y(i) > slabBottom && reach(i) > slabHalf - 0.2 * spacing);
+    const rim = flat.filter((i) => isSlabTop(i) && reach(i) > slabHalf - 0.2 * spacing);
     expect(rim.length).toBeGreaterThan(10);
     for (const i of rim) expect(graph.fate[i]).toBe(SurfelFate.flow);
   });
