@@ -227,8 +227,14 @@ describe('flow on the cantilever', () => {
     const routed = routeFrom(graph, source);
     expect(routed.pooled.every((water) => water === 0)).toBe(true);
     expect(routed.leaving).toBeCloseTo(1, 12);
-    const besidePost = surfelsWhere((i) => isPlinthTop(i) && Math.max(Math.abs(x(i)), Math.abs(z(i))) < postHalf + 2 * spacing);
-    expect(besidePost.some((i) => routed.accumulated[i] > 0.5)).toBe(true);
+    // Nearly all of it reaches the plinth's top from the post's foot.
+    let ontoPlinth = 0;
+    for (const i of sides) {
+      for (let k = graph.offsets[i]; k < graph.offsets[i + 1]; k++) {
+        if (isPlinthTop(graph.targets[k])) ontoPlinth += routed.accumulated[i] * graph.fractions[k];
+      }
+    }
+    expect(ontoPlinth).toBeGreaterThan(0.95);
   });
 
   it('drains level faces to all their edges as a spreading film, never pooling', () => {
@@ -311,5 +317,27 @@ describe('flow on the cantilever', () => {
         expect(g.targets[g.offsets[i]]).toBe(landing[i]);
       }
     }
+  });
+
+  it('drains a wall evenly over the whole of its bottom edge, not along the edge to a few spots', () => {
+    // The plinth's front face, facing +z: under uniform rain, water reaching
+    // its foot crosses the bottom edge where it arrives. Running sideways
+    // along the edge would gather it into a few strips and leave others dry.
+    const plinthHalf = plinth.size[0] / 2;
+    const isFront = (i: number) => Math.abs(z(i) - plinthHalf) < 1e-5 && surfels.normals[3 * i + 2] > 0.9999;
+    const routed = routeRain(graph, uniformRain(surfels.normals, surfels.areas));
+    const strips = new Float64Array(20);
+    const strip = (i: number) => Math.min(strips.length - 1, Math.max(0, Math.floor(((x(i) + plinthHalf) / (2 * plinthHalf)) * strips.length)));
+    for (let i = 0; i < surfels.count; i++) {
+      if (!isFront(i)) continue;
+      for (let k = graph.offsets[i]; k < graph.offsets[i + 1]; k++) {
+        const j = graph.targets[k];
+        if (!isFront(j) && y(j) < y(i)) strips[strip(i)] += routed.accumulated[i] * graph.fractions[k];
+      }
+    }
+    const mean = strips.reduce((sum, w) => sum + w, 0) / strips.length;
+    const cv = Math.sqrt(strips.reduce((sum, w) => sum + (w - mean) ** 2, 0) / strips.length) / mean;
+    expect(Math.min(...strips) / mean).toBeGreaterThan(0.05);
+    expect(cv).toBeLessThan(0.7);
   });
 });
