@@ -134,6 +134,7 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
   if (options.flow) {
     panel.append(section('Flow',
       select([
+        { value: 'downhill', label: 'Downhill (two neighbours)' },
         { value: 'adaptive', label: 'By slope (sheet to threads)' },
         { value: 'multiple', label: 'Multiple directions (sheet)' },
         { value: 'single', label: 'Single direction (threads)' },

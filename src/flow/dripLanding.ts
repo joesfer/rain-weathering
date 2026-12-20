@@ -15,18 +15,16 @@ export const flowQuantityNames = {
 export const NO_LANDING = -1;
 
 /**
- * Radius of the first search for a landing surfel around a drip's hit point,
- * in spacings. Every point of the surface has a surfel on its side within one
- * spacing, so two spacings finds one unless normals disagree.
+ * Radius of the search for a landing surfel around a drip's hit point, in
+ * spacings. Every point of the surface has a surfel on its side within one
+ * spacing, so two spacings finds one wherever the drop lands on the side of
+ * the surface that faces it. Where none qualifies, the drop has hit the
+ * inside of a closed solid, as water dripping into the Utah teapot through
+ * the gap round its lid does, and it leaves the mesh: snapping it to a
+ * surfel further away would carry it to wherever the nearest upward-facing
+ * surfel happens to be.
  */
 export const LANDING_SEARCH_RADIUS_IN_SPACINGS = 2;
-
-/**
- * Times the landing search doubles its radius (to 4, 8 and 16 spacings)
- * before it scans every surfel. Water is never dropped for want of a nearby
- * surfel; it lands on the nearest one that qualifies.
- */
-const LANDING_SEARCH_DOUBLINGS = 3;
 
 export interface SurfelPoints {
   readonly count: number;
@@ -49,7 +47,8 @@ const DOWN = [0, -1, 0] as const;
  * routed in.
  *
  * Returns one surfel index per surfel: `NO_LANDING` where the ray escapes the
- * mesh, and for surfels that face up.
+ * mesh, where no surfel within `LANDING_SEARCH_RADIUS_IN_SPACINGS` of the hit
+ * qualifies, and for surfels that face up.
  */
 export function findDripLandings(
   mesh: TriangleMesh,
@@ -97,23 +96,23 @@ export function precomputeDripLandings(
 }
 
 /**
- * Nearest qualifying surfel to a point, searching two spacings first and
- * widening until one qualifies. Grids for the wider radii are built only when
- * first needed.
+ * Nearest qualifying surfel within `LANDING_SEARCH_RADIUS_IN_SPACINGS` of a
+ * point, or `NO_LANDING`.
  */
 class LandingSearch {
-  private readonly grids: Array<GrowingGrid | undefined> = [];
+  private readonly grid: GrowingGrid;
+  private readonly radius: number;
 
-  constructor(
-    private readonly surfels: SurfelPoints,
-    private readonly spacing: number,
-  ) {}
+  constructor(private readonly surfels: SurfelPoints, spacing: number) {
+    this.radius = LANDING_SEARCH_RADIUS_IN_SPACINGS * spacing;
+    this.grid = buildGrid(this.radius, surfels.positions, surfels.count);
+  }
 
   nearest(point: readonly number[], normal: readonly number[], belowHeight: number): number {
-    const { count, positions, normals } = this.surfels;
+    const { positions, normals } = this.surfels;
     let best = NO_LANDING;
-    let bestDistanceSquared = Infinity;
-    const consider = (j: number, radiusSquared: number) => {
+    let bestDistanceSquared = this.radius * this.radius;
+    this.grid.forEachNear(point[0], point[1], point[2], (j) => {
       if (!(positions[3 * j + 1] < belowHeight)) return;
       const dot = normals[3 * j] * normal[0] + normals[3 * j + 1] * normal[1] + normals[3 * j + 2] * normal[2];
       if (dot < SAME_SIDE_MIN_DOT) return;
@@ -121,19 +120,11 @@ class LandingSearch {
       const dy = positions[3 * j + 1] - point[1];
       const dz = positions[3 * j + 2] - point[2];
       const d = dx * dx + dy * dy + dz * dz;
-      if (d < radiusSquared && d < bestDistanceSquared) {
+      if (d < bestDistanceSquared) {
         best = j;
         bestDistanceSquared = d;
       }
-    };
-
-    for (let level = 0; level <= LANDING_SEARCH_DOUBLINGS; level++) {
-      const radius = LANDING_SEARCH_RADIUS_IN_SPACINGS * this.spacing * 2 ** level;
-      const grid = this.grids[level] ??= buildGrid(radius, positions, count);
-      grid.forEachNear(point[0], point[1], point[2], (j) => consider(j, radius * radius));
-      if (best !== NO_LANDING) return best;
-    }
-    for (let j = 0; j < count; j++) consider(j, Infinity);
+    });
     return best;
   }
 }
