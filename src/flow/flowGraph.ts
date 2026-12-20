@@ -81,6 +81,14 @@ export function partitionExponent(steepestGradient: number): number {
  */
 const MIN_DOWNHILL_LENGTH = 1e-6;
 
+/**
+ * When every lower neighbour on a surfel's own side lies further than this
+ * from its downhill direction, in degrees, the water has run into an edge
+ * across its path, and it crosses the edge instead of running along it.
+ */
+export const EDGE_CROSSING_MIN_ANGLE_DEGREES = 60;
+const EDGE_CROSSING_MIN_ANGLE = (EDGE_CROSSING_MIN_ANGLE_DEGREES * Math.PI) / 180;
+
 /** Below this horizontal distance, as a fraction of the chord, a neighbour counts as straight below. */
 const VERTICAL_CHORD = 1e-9;
 
@@ -228,13 +236,18 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  *   a grid, and surfel neighbourhoods have no fixed directions. A surfel
  *   facing straight up has no downhill direction, so `downhill` routing
  *   splits its water as `adaptive` does.
- * - Neighbours on the surfel's own side of the surface come first. Only a
- *   surfel with no lower neighbour on its own side looks across creases, to
- *   lower flow neighbours on other sides, split by slope as in `adaptive`
- *   (in `downhill` routing too: the normal says nothing about which way
- *   round an edge is down). Water then wraps round a sharp convex edge, or
- *   runs from a wall onto the floor, instead of stopping; it never leaks
- *   over an edge alongside its flow.
+ * - Neighbours on the surfel's own side of the surface come first. A surfel
+ *   looks across creases, to lower flow neighbours on other sides, only
+ *   when it has no lower neighbour on its own side, or when every one of
+ *   them lies more than `EDGE_CROSSING_MIN_ANGLE_DEGREES` from its downhill
+ *   direction: the water has run into an edge across its path, and the
+ *   only lower ground left on its own face is along the edge. Across a
+ *   crease the water is split by slope as in `adaptive` (in `downhill`
+ *   routing too: the normal says nothing about which way round an edge is
+ *   down). Water then wraps round a sharp convex edge, or runs from a wall
+ *   onto the floor, where it meets the edge, instead of stopping or running
+ *   sideways along the edge to a few low spots. It never leaks over an edge
+ *   alongside its flow: there a lower neighbour lies straight ahead.
  * - Where the water surface is level, inside a filled depression or on a
  *   level face, there is no slope to follow, and the water moves as a thin
  *   film: down the film's potential (`levelPotential`) to level neighbours
@@ -418,6 +431,26 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
    * on as they are. Returns false where the surfel faces straight up and has
    * no downhill direction; the slope weights then stand.
    */
+  /**
+   * The smallest angle, in the tangent plane, between surfel i's downhill
+   * direction and the way to any of `candidates`; 0 where the surfel faces
+   * straight up and has no downhill direction.
+   */
+  const nearestToDownhill = (i: number): number => {
+    const nx = n[3 * i], ny = n[3 * i + 1], nz = n[3 * i + 2];
+    let gx = nx * ny, gy = ny * ny - 1, gz = nz * ny;
+    const length = Math.hypot(gx, gy, gz);
+    if (length < MIN_DOWNHILL_LENGTH) return 0;
+    gx /= length; gy /= length; gz /= length;
+    const ax = ny * gz - nz * gy, ay = nz * gx - nx * gz, az = nx * gy - ny * gx;
+    let nearest = Infinity;
+    for (const j of candidates) {
+      const cx = p[3 * j] - p[3 * i], cy = p[3 * j + 1] - p[3 * i + 1], cz = p[3 * j + 2] - p[3 * i + 2];
+      nearest = Math.min(nearest, Math.abs(Math.atan2(cx * ax + cy * ay + cz * az, cx * gx + cy * gy + cz * gz)));
+    }
+    return nearest;
+  };
+
   const bracketDownhill = (i: number): boolean => {
     const nx = n[3 * i], ny = n[3 * i + 1], nz = n[3 * i + 2];
     // Downhill: -y with its component along the normal removed.
@@ -481,7 +514,18 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
         }
       } else {
         gatherCandidates(i, neighbourOffsets, neighbourIndices, false);
-        if (candidates.length > 0) bracketed = routing === 'downhill' && bracketDownhill(i);
+        let crossed = false;
+        if (candidates.length > 0 && nearestToDownhill(i) > EDGE_CROSSING_MIN_ANGLE) {
+          // Lower ground on this side lies only along an edge across the
+          // water's path: cross the edge if anything beyond it is lower.
+          const ownCandidates = candidates.slice(), ownWeights = weights.slice();
+          gatherCandidates(i, flowOffsets, flowIndices, true);
+          crossed = candidates.length > 0;
+          if (!crossed) { candidates.push(...ownCandidates); weights.push(...ownWeights); }
+        }
+        if (crossed) {
+          // Split by slope, as below.
+        } else if (candidates.length > 0) bracketed = routing === 'downhill' && bracketDownhill(i);
         else gatherCandidates(i, flowOffsets, flowIndices, true);
       }
       if (candidates.length > 0) {
