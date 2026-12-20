@@ -179,4 +179,34 @@ describe('buildFlowGraph', () => {
     expect(graph.fate.every((fate) => fate === SurfelFate.dripOffMesh)).toBe(true);
     expect(buildFlowGraph(surface, { routing: 'multiple', dripThresholdDegrees: 89 }).fate.every((fate) => fate === SurfelFate.dripOffMesh)).toBe(true);
   });
+
+  it('drips from the foot of a face that meets the base too sharply to wrap round', () => {
+    // A 45° wedge in cross-section, with its edge at (1, 0): a row of
+    // surfels down its sloping face, and a row along its base, facing down. The edge is sharper
+    // than 60°, so the base surfels count as the far face of a thin part and
+    // water can't wrap round to them; nothing lies below, so nothing lands.
+    const step = 0.1;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    for (let k = 0; k < 10; k++) { positions.push(k * step, 0.95 - k * step, 0); normals.push(Math.SQRT1_2, Math.SQRT1_2, 0); }
+    for (let k = 0; k < 10; k++) { positions.push(k * step, 0, 0); normals.push(0, -1, 0); }
+    const count = positions.length / 3;
+    const surfels = { count, positions: new Float32Array(positions), normals: new Float32Array(normals), areas: new Float32Array(count).fill(1) };
+    const radius = 2.5 * step;
+    const neighbours = buildNeighbourGraph(surfels, radius);
+    const surface = prepareFlowSurface({
+      count, positions: surfels.positions, normals: surfels.normals,
+      neighbourOffsets: neighbours.offsets, neighbourIndices: neighbours.indices,
+      dripLanding: new Int32Array(count).fill(NO_LANDING), neighbourRadius: radius,
+    });
+    const graph = buildFlowGraph(surface, { routing: 'adaptive', dripThresholdDegrees: 45 });
+    // The lowest surfel on the face, half a step above the edge, is a dead
+    // end: it drips off.
+    expect(graph.fate[9]).toBe(SurfelFate.dripOffMesh);
+    const rain = new Float64Array(count);
+    for (let k = 0; k < 10; k++) rain[k] = 1;
+    const routed = routeRain(graph, rain);
+    expect(routed.leaving).toBeCloseTo(10, 9);
+    expect(routed.pooled.every((water) => water === 0)).toBe(true);
+  });
 });
