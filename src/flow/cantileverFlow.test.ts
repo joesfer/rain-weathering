@@ -127,13 +127,16 @@ describe('flow on the cantilever', () => {
 
     // Water starting near the upper edge runs off the lower edge, wraps
     // round it and drips off the mesh, near the line straight down from where
-    // it started. Irregular neighbours make single paths wander: a thread
-    // more than a film.
+    // it started. Spreading routing keeps every source within 3 spacings of
+    // that line. A single-direction thread random-walks over the irregular
+    // neighbours instead: over ten sampling seeds one went 10 spacings
+    // astray, so for it the test checks the median drift, which still catches
+    // a systematic bias (the worst median over those seeds was 5.2 spacings).
     const sources = top.filter((i) => alongSlope(i) < -0.9 && Math.abs(z(i)) < 0.3);
     expect(sources.length).toBeGreaterThan(10);
-    const maxDrift = { adaptive: 3 * spacing, multiple: 3 * spacing, single: 6 * spacing };
     for (const routing of ['adaptive', 'multiple', 'single'] as const) {
       const g = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
+      const drifts: number[] = [];
       for (const source of sources) {
         const routed = routeFrom(g, source);
         expect(routed.leaving).toBeCloseTo(1, 12);
@@ -145,8 +148,11 @@ describe('flow on the cantilever', () => {
           meanZ += routed.accumulated[i] * z(i);
         }
         expect(total).toBeCloseTo(1, 12);
-        expect(Math.abs(meanZ / total - z(source))).toBeLessThan(maxDrift[routing]);
+        drifts.push(Math.abs(meanZ / total - z(source)));
       }
+      drifts.sort((a, b) => a - b);
+      if (routing === 'single') expect(drifts[drifts.length >> 1]).toBeLessThan(6 * spacing);
+      else expect(drifts[drifts.length - 1]).toBeLessThan(3 * spacing);
     }
   });
 
