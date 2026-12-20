@@ -48,7 +48,7 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 ### Diagrams
 
-`python3 scripts/draw-method-diagrams.py <out_dir>` draws the geometry diagrams of the method (sampling, neighbour edges, ray probes, flow partition, drips, creases, field lookup) as SVG.
+`npm run diagrams` redraws every diagram in this README into `docs/diagrams/` as SVG. It needs python3 with numpy and matplotlib. The surfel-graph and flow-graph diagrams run the real sampling and flow code on the cantilever first (`scripts/export-diagram-data.mts`), so regenerating them after a code change shows what the code now does. The scripts are `scripts/draw-method-diagrams.py` (hand-drawn geometry) and `scripts/diagrams/` (surfel graph, hash grid, mesh sampling). The Obsidian method notes embed the same files, renamed with a "Copper Patina — " prefix.
 
 ## Test scenes
 
@@ -57,11 +57,29 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 ## Surfels
 
-`src/surfels/sampling.ts` spreads dense random candidates over the surface by area and accepts each unless an accepted surfel on the same side of the surface lies closer than the spacing. Every rejected candidate has a surfel within one spacing, so the surface is covered without gaps. A surfel's area is the share of candidates nearest to it.
+`src/surfels/sampling.ts` reads one seeded stream of random candidate points twice, and never stores it. The stream holds 16 candidates per square spacing.
+
+**Candidates.** Each candidate costs three uniform random numbers. The first picks a triangle with probability proportional to its area, by binary search in a table of running area sums (inverting the discrete CDF of areas). The other two pick a point uniformly inside that triangle with square-root-warped barycentric coordinates, and the normal is interpolated with the same weights. The running sums are float64: on the Buddha, float32 sums would leave 7% of the triangles with no chance of being picked. The candidates are uniform, which means constant density, not even spacing: like any independent random points they clump by chance.
+
+![Choosing a triangle by inverting the CDF of areas](docs/diagrams/Mesh%20sampling%20%E2%80%94%20Triangle%20by%20area%20CDF.svg)
+
+![The square-root warp: inverting the CDF of area from one vertex](docs/diagrams/Mesh%20sampling%20%E2%80%94%20Square-root%20warp.svg)
+
+**Pass 1: dart throwing.** Each candidate is accepted unless an accepted surfel on the same side of the surface lies closer than the spacing. Every rejected candidate has a surfel within one spacing, so the surface is covered without gaps. Evenness comes from this pass, not from the candidates.
+
+**Pass 2: areas.** The stream is replayed from the same seed and each candidate goes to its nearest same-side surfel. A surfel's area is its share of candidates times the mesh's area: a Monte Carlo estimate of its Voronoi cell on the surface.
+
+![Surfel sampling](docs/diagrams/Surfel%20sampling.svg)
 
 Two points are on the **same side** of the surface when their normals are within 60° of each other. Every distance test uses this rule, so a surfel on top of a thin part never interacts with one on its underside.
 
-`src/surfels/neighbourGraph.ts` links each surfel to the same-side surfels within two spacings: about six or seven neighbours on a flat surface.
+`src/surfels/neighbourGraph.ts` links each surfel to the same-side surfels within two spacings: about six or seven neighbours on a flat surface. A sparse hash grid (`src/surfels/spatialGrid.ts`) finds them in time linear in the number of surfels. Space is divided into cubes two spacings wide. A surfel goes in the cube with integer coordinates ⌊x/h⌋ per axis, for cube width h, and the three coordinates, offset to be non-negative, are packed as the digits of one exact integer key. Only cubes that hold a surfel are stored, in a `Map`: the surfels lie on a 2D shell inside a 3D box, so a dense grid would be mostly empty. Every surfel within two spacings of a point lies in its cube or one of the 26 around it, so a query scans that 3×3×3 block and tests distance and normals.
+
+![Packing a cell into one key](docs/diagrams/Sparse%20hash%20grid%20%E2%80%94%20Cell%20to%20key.svg)
+
+![Neighbour grid lookup](docs/diagrams/Neighbour%20grid%20lookup.svg)
+
+![Neighbour edges and the same-side rule](docs/diagrams/Neighbour%20edges%20and%20the%20same-side%20rule.svg)
 
 ## The cache
 
@@ -86,13 +104,25 @@ Two points are on the **same side** of the surface when their normals are within
 
 Water runs over the surfels along a **flow graph**. Patina never changes the shape, so the graph is built once per mesh and every rain event reuses it. It depends on the page's routing mode and drip threshold, so the page builds it from the cache (`src/flow/flowGraph.ts`); routing a rain event is `src/flow/routing.ts`.
 
+The page starts from two sets of undirected links: the cached neighbour graph, and **crease links** found with the same two-spacing search but without the same-side rule (the two faces of a thin part are never linked). The flow graph keeps, for each surfel, only links to strictly lower surfels, and turns them into directed edges weighted by slope.
+
+![Flow links across creases and thin parts](docs/diagrams/Flow%20links%20across%20creases%20and%20thin%20parts.svg)
+
+![Directed flow graph](docs/diagrams/Directed%20flow%20graph.svg)
+
 Each surfel does one of three things with the water reaching it:
 
 - **Drips**, when its normal points further below the horizontal than the drip threshold (45° by default): all its water falls onto its landing surfel, or off the mesh. The precompute finds the landing surfel for every surfel facing sideways or down (`src/flow/dripLanding.ts`): a ray cast straight down hits a triangle, and the drop lands on the nearest lower surfel on the side of that triangle facing the drop, searching two spacings around the hit and widening until one qualifies.
 - **Flows** to its strictly lower neighbours on its own side of the surface, by the slope to each, tan β_i: the drop over the horizontal distance, from positions as in terrain models. The default, **by slope** routing, is MFD-md (Qin et al. 2007): neighbour *i* gets a share proportional to (tan β_i)^p, with p = 1.1 + 8.9 · min(e, 1), where e is the steepest of the tan β_i. Water spreads as a sheet where the surface is gentle (p near 1.1, Freeman 1991) and gathers into threads where it is steep (p reaching 10 at 45°). **Multiple-direction** routing fixes p at 1.1, so water always spreads; **single-direction** routing sends it all to the steepest neighbour, so it always runs in threads. Qin's contour-length factor is left out: it comes from the eight directions of a grid, and surfel neighbourhoods have no fixed directions.
 - **Crosses a crease**, when nothing on its own side is downhill: it flows, with the same rule, to lower surfels within two spacings on another side of the surface. Water wraps round a sharp convex edge, or runs from a wall onto the floor, instead of stopping. Only surfels with nowhere downhill on their own side look across, so water never leaks over an edge that runs alongside its flow. The two faces of a thin part, normals more than 120° apart and each behind the other's surface, are never linked: water reaches the far face only round the edge.
 
+![Flow partition by slope](docs/diagrams/Flow%20partition%20by%20slope.svg)
+
+![Drip landing](docs/diagrams/Drip%20landing.svg)
+
 A surfel with nowhere lower to go at all is a **low point**. Facing up, it holds the water and **pools**. Facing sideways or down, nothing holds the water, so it **drips** from there, as water clinging round an edge falls from the edge's lowest point. Water never climbs: every edge leads to a strictly lower surfel. Level faces hold water inside and drain only at their rims; terrain models would also resolve flats and fill depressions (Martz and Garbrecht 1998), which is not done here.
+
+![Crease crossing and low points](docs/diagrams/Crease%20crossing%20and%20low%20points.svg)
 
 The **sweep order** runs from the highest surfel down. Surfels at equal heights, common where float32 rounds a near-flat face to one height, are ordered by distance along their own downhill direction, so water still crosses them. Every edge leads later in the order, drips included, so the graph has no cycles and one sweep routes a rain event, conserving water: the rain in equals the water pooled plus the water dripping off the mesh.
 
@@ -128,6 +158,8 @@ over the surfels sᵢ within the kernel radius R that are on the same side of th
 
 **Lookup grid** (`lookupGrid.ts`): a dense grid over the surfels' bounding box, with cells R wide, so every surfel within R of a point lies in its cell or one of the 26 around it. The surfels are counting-sorted by cell, with one offset per cell (cell c holds sorted surfels `cellStart[c]` to `cellStart[c + 1]`), and positions, normals and values are reordered to match. It is built on load and again only when R changes; changing the quantity uploads only the values. The page refuses a grid whose offsets would exceed 100 MB.
 
+![Field lookup](docs/diagrams/Field%20lookup.svg)
+
 **Rendering** takes two passes:
 
 1. `gbufferPass.ts` draws the mesh into a G-buffer: reversed float depth, and the interpolated vertex normal in 10 bits a component.
@@ -153,7 +185,11 @@ On a million-triangle mesh it casts about 250,000 incoherent rays a second on on
 
 **Sky visibility** is the sky view factor: the cosine-weighted fraction of the hemisphere about the surfel's normal that is open sky. Directions below the horizon look at the ground and never count. An open horizontal surface scores 1, an open vertical wall 0.5, a downward-facing surface 0. Drying speed depends on it. 16 rays per surfel by default, set with `--visibility-rays`.
 
+![Sky visibility rays](docs/diagrams/Sky%20visibility%20rays.svg)
+
 **Rain flux** is the rain per unit area for each of 16 wind directions, per unit of rain intensity measured across the rain. Wind direction *k* blows towards azimuth *k* × 22.5°, measured in the horizontal plane from +x towards +z, and tilts the falling rain 30° from vertical towards it. A surfel with normal *n* receives max(0, −*d*·*n*) from rain falling along *d* if the ray from it along −*d* escapes, averaged over 32 directions *d* in a 10° cone that models the rain's spread. **Calm rain** is the same quantity for rain falling straight down with no wind, gathered separately because no blend of tilted directions reproduces it: a deep vertical recess stays dry under every tilt.
+
+![Rain gathering rays](docs/diagrams/Rain%20gathering%20rays.svg)
 
 `src/rain/windDirections.ts` makes a rain event with any wind direction from the two nearest precomputed ones, weighted by angular distance.
 
