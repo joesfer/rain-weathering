@@ -13,19 +13,30 @@ import { NO_LANDING } from './dripLanding.ts';
  */
 
 /**
- * How water leaving a surfel divides among its lower neighbours, by the
- * slope to each: tan β_i, the drop over the horizontal distance.
+ * How water leaving a surfel divides among its lower neighbours.
  *
- * - `adaptive`: multiple-flow-direction routing with an exponent that rises
- *   with the steepest downslope gradient (MFD-md, Qin et al. 2007). Water
- *   spreads as a sheet on gentle slopes and gathers into threads on steep
- *   ones.
+ * - `downhill`: between the two lower neighbours either side of the
+ *   surfel's downhill direction, the steepest descent in its tangent plane
+ *   (from its normal), each in proportion to how close it lies to that
+ *   direction in angle. This is D∞ (Tarboton 1997) with the surfel's
+ *   neighbours in place of a grid's eight; Seibert and McGlynn (2007) adapt
+ *   it to triangle facets. Water follows the surface's own slope, spreads
+ *   only by the sampling's randomness, and never gathers into threads that
+ *   the sampling places.
+ * - `adaptive`: multiple-flow-direction routing by the slope to each
+ *   neighbour, with an exponent that rises with the steepest downslope
+ *   gradient (MFD-md, Qin et al. 2007). Water spreads as a sheet on gentle
+ *   slopes and gathers into threads on steep ones; over randomly placed
+ *   surfels the threads merge and leave dry stripes between them.
  * - `multiple`: the same with the exponent fixed at its gentlest value, so
  *   water always spreads.
  * - `single`: all of it to the steepest neighbour, so water always runs in
  *   threads.
+ *
+ * The slope to neighbour i is tan β_i, the drop over the horizontal
+ * distance.
  */
-export type RoutingMode = 'adaptive' | 'multiple' | 'single';
+export type RoutingMode = 'downhill' | 'adaptive' | 'multiple' | 'single';
 
 export interface FlowOptions {
   readonly routing: RoutingMode;
@@ -44,7 +55,7 @@ export interface FlowOptions {
 export const DEFAULT_DRIP_THRESHOLD_DEGREES = 45;
 
 export const defaultFlowOptions: FlowOptions = {
-  routing: 'adaptive',
+  routing: 'downhill',
   dripThresholdDegrees: DEFAULT_DRIP_THRESHOLD_DEGREES,
 };
 
@@ -63,6 +74,12 @@ export function partitionExponent(steepestGradient: number): number {
   const steepness = Math.min(steepestGradient, STEEP_GRADIENT) / STEEP_GRADIENT;
   return GENTLEST_PARTITION_EXPONENT + (STEEPEST_PARTITION_EXPONENT - GENTLEST_PARTITION_EXPONENT) * steepness;
 }
+
+/**
+ * Below this length of the downhill vector (the sine of the slope), a surfel
+ * faces straight up and has no downhill direction of its own.
+ */
+const MIN_DOWNHILL_LENGTH = 1e-6;
 
 /** Below this horizontal distance, as a fraction of the chord, a neighbour counts as straight below. */
 const VERTICAL_CHORD = 1e-9;
@@ -194,18 +211,26 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  * Water leaves the mesh only where it drips off, so every depression is
  * filled up to the level at which it would spill on towards there
  * (priority-flood, Barnes et al. 2014): `fill`. Then every other surfel passes its water on:
- * - To its neighbours with a strictly lower water surface, by the slope to
- *   each, tan β_i: the drop in `fill` over the horizontal distance, from
- *   positions as in terrain models, not from the surfel's normal. In
+ * - To its neighbours with a strictly lower water surface. Only those can
+ *   take water, which keeps the graph free of cycles. In `downhill` routing
+ *   the surfel's downhill direction comes from its normal, and the water
+ *   goes to the two of those neighbours either side of it, in proportion to
+ *   how close each lies to it in angle (D∞, Tarboton 1997). The other modes
+ *   split by the slope to each neighbour, tan β_i: the drop in `fill` over
+ *   the horizontal distance, from positions as in terrain models. In
  *   `adaptive` routing the shares are (tan β_i)^p, with p rising from 1.1 on
  *   gentle slopes to 10 at 45° and steeper (MFD-md, Qin et al. 2007). Qin's
  *   contour-length factor is left out: it comes from the eight directions of
- *   a grid, and surfel neighbourhoods have no fixed directions.
+ *   a grid, and surfel neighbourhoods have no fixed directions. A surfel
+ *   facing straight up has no downhill direction, so `downhill` routing
+ *   splits its water as `adaptive` does.
  * - Neighbours on the surfel's own side of the surface come first. Only a
  *   surfel with no lower neighbour on its own side looks across creases, to
- *   lower flow neighbours on other sides, with the same rule. Water then
- *   wraps round a sharp convex edge, or runs from a wall onto the floor,
- *   instead of stopping; it never leaks over an edge alongside its flow.
+ *   lower flow neighbours on other sides, split by slope as in `adaptive`
+ *   (in `downhill` routing too: the normal says nothing about which way
+ *   round an edge is down). Water then wraps round a sharp convex edge, or
+ *   runs from a wall onto the floor, instead of stopping; it never leaks
+ *   over an edge alongside its flow.
  * - Where the water surface is level, inside a filled depression or on a
  *   level face, there is no slope to follow, and the water moves as a thin
  *   film: down the film's potential (`levelPotential`) to level neighbours
@@ -304,7 +329,18 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
    * Passes the water on: all to the steepest candidate, or split by
    * (tan β_i)^p. On level ground the weights are already the film's flow.
    */
-  const emit = (level: boolean) => {
+  const emit = (level: boolean, asWeighted = false) => {
+    if (asWeighted) {
+      let total = 0;
+      for (const w of weights) total += w;
+      for (let k = 0; k < weights.length; k++) {
+        if (weights[k] > 0) {
+          targets.push(candidates[k]);
+          fractions.push(weights[k] / total);
+        }
+      }
+      return;
+    }
     let steepest = 0;
     for (let k = 1; k < weights.length; k++) if (weights[k] > weights[steepest]) steepest = k;
     if (routing === 'single') {
@@ -313,7 +349,7 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
       return;
     }
     const gradient = weights[steepest];
-    const exponent = level ? 1 : routing === 'adaptive' ? partitionExponent(gradient) : GENTLEST_PARTITION_EXPONENT;
+    const exponent = level ? 1 : routing === 'multiple' ? GENTLEST_PARTITION_EXPONENT : partitionExponent(gradient);
     // Relative to the steepest, so very steep walls can't overflow.
     let total = 0;
     for (let k = 0; k < weights.length; k++) {
@@ -349,6 +385,41 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
     }
   };
 
+  /**
+   * Keeps from `candidates` only the two either side of surfel i's downhill
+   * direction, weighted by closeness in angle, so `emit` passes the weights
+   * on as they are. Returns false where the surfel faces straight up and has
+   * no downhill direction; the slope weights then stand.
+   */
+  const bracketDownhill = (i: number): boolean => {
+    const nx = n[3 * i], ny = n[3 * i + 1], nz = n[3 * i + 2];
+    // Downhill: -y with its component along the normal removed.
+    let gx = nx * ny, gy = ny * ny - 1, gz = nz * ny;
+    const length = Math.hypot(gx, gy, gz);
+    if (length < MIN_DOWNHILL_LENGTH) return false;
+    gx /= length; gy /= length; gz /= length;
+    // Across the slope, in the tangent plane.
+    const ax = ny * gz - nz * gy, ay = nz * gx - nx * gz, az = nx * gy - ny * gx;
+    let left = -1, right = -1, leftAngle = Infinity, rightAngle = Infinity;
+    for (let k = 0; k < candidates.length; k++) {
+      const j = candidates[k];
+      const cx = p[3 * j] - p[3 * i], cy = p[3 * j + 1] - p[3 * i + 1], cz = p[3 * j + 2] - p[3 * i + 2];
+      const angle = Math.atan2(cx * ax + cy * ay + cz * az, cx * gx + cy * gy + cz * gz);
+      if (angle >= 0 && angle < leftAngle) { left = k; leftAngle = angle; }
+      if (angle < 0 && -angle < rightAngle) { right = k; rightAngle = -angle; }
+    }
+    for (let k = 0; k < weights.length; k++) weights[k] = 0;
+    if (left >= 0 && right >= 0 && leftAngle + rightAngle < Math.PI) {
+      weights[left] = rightAngle / (leftAngle + rightAngle);
+      weights[right] = leftAngle / (leftAngle + rightAngle);
+    } else {
+      // Every lower neighbour lies to one side, or the two enclose more than
+      // a half-turn: all to the one nearest the downhill direction.
+      weights[left >= 0 && (right < 0 || leftAngle <= rightAngle) ? left : right] = 1;
+    }
+    return true;
+  };
+
   for (let i = 0; i < count; i++) {
     if (drips[i]) {
       const landing = dripLanding[i];
@@ -361,6 +432,7 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
       }
     } else {
       const level = potential[i] > 0;
+      let bracketed = false;
       if (potential[i] < 0) {
         // Level ground that drains only through a drip back into its own
         // water: one step along the path by which the flood reached it.
@@ -382,11 +454,12 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
         }
       } else {
         gatherCandidates(i, neighbourOffsets, neighbourIndices, false);
-        if (candidates.length === 0) gatherCandidates(i, flowOffsets, flowIndices, true);
+        if (candidates.length > 0) bracketed = routing === 'downhill' && bracketDownhill(i);
+        else gatherCandidates(i, flowOffsets, flowIndices, true);
       }
       if (candidates.length > 0) {
         fate[i] = SurfelFate.flow;
-        emit(level);
+        emit(level, bracketed);
       } else {
         fate[i] = SurfelFate.pool;
       }

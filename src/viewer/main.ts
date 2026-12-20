@@ -7,7 +7,7 @@
  * shown), `mode` (`field`, `surfels` or `debug`), `debug` (`points`,
  * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
  * spacings), `view` (`front`, `side` or `threeQuarter`) and `routing`
- * (`adaptive`, `multiple` or `single`).
+ * (`downhill`, `adaptive`, `multiple` or `single`).
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -60,7 +60,7 @@ async function main(): Promise<void> {
   const surfels = await loadSurfels(cache);
   const flow = await loadFlowView(cache);
   const routing = params.get('routing');
-  if (flow && (routing === 'adaptive' || routing === 'multiple' || routing === 'single') && routing !== flow.settings.routing) {
+  if (flow && (routing === 'downhill' || routing === 'adaptive' || routing === 'multiple' || routing === 'single') && routing !== flow.settings.routing) {
     flow.settings.routing = routing;
     flow.update();
   }
