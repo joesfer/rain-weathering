@@ -103,7 +103,7 @@ function meanOutflowDirection(g: FlowGraph, i: number): number[] {
 
 describe('flow on the cantilever', () => {
   it('sends every edge later in the sweep order, so the graph has no cycles', () => {
-    for (const routing of ['adaptive', 'multiple', 'single'] as const) {
+    for (const routing of ['downhill', 'adaptive', 'multiple', 'single'] as const) {
       for (const dripThresholdDegrees of [0, 45, 90]) {
         const g = buildFlowGraph(surface, { routing, dripThresholdDegrees });
         const rank = new Uint32Array(surfels.count);
@@ -134,7 +134,7 @@ describe('flow on the cantilever', () => {
     // a systematic bias (the worst median over those seeds was 5.2 spacings).
     const sources = top.filter((i) => alongSlope(i) < -0.9 && Math.abs(z(i)) < 0.3);
     expect(sources.length).toBeGreaterThan(10);
-    for (const routing of ['adaptive', 'multiple', 'single'] as const) {
+    for (const routing of ['downhill', 'adaptive', 'multiple', 'single'] as const) {
       const g = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
       const drifts: number[] = [];
       for (const source of sources) {
@@ -275,7 +275,7 @@ describe('flow on the cantilever', () => {
 
   it('conserves water: rain in equals water pooled plus water leaving the mesh', () => {
     const rains = [uniformRain(surfels.normals, surfels.areas), Float64Array.from(surfels.areas)];
-    for (const routing of ['adaptive', 'multiple', 'single'] as const) {
+    for (const routing of ['downhill', 'adaptive', 'multiple', 'single'] as const) {
       for (const dripThresholdDegrees of [0, 45, 90]) {
         const options: FlowOptions = { routing, dripThresholdDegrees };
         const g = buildFlowGraph(surface, options);

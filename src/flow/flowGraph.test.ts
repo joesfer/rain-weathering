@@ -38,7 +38,7 @@ describe('buildFlowGraph', () => {
     });
     const x = (i: number) => surfels.positions[3 * i];
 
-    for (const routing of ['adaptive', 'multiple', 'single'] as const) {
+    for (const routing of ['downhill', 'adaptive', 'multiple', 'single'] as const) {
       const graph = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
       for (let i = 0; i < surfels.count; i++) {
         // Only the downhill rim has nowhere lower to go.
@@ -87,7 +87,7 @@ describe('buildFlowGraph', () => {
       .reduce((best, i) => (Math.hypot(x(i) - dipCentre[0], surfels.positions[3 * i + 2] - dipCentre[1])
         < Math.hypot(x(best) - dipCentre[0], surfels.positions[3 * best + 2] - dipCentre[1]) ? i : best));
 
-    for (const routing of ['adaptive', 'multiple', 'single'] as const) {
+    for (const routing of ['downhill', 'adaptive', 'multiple', 'single'] as const) {
       const graph = buildFlowGraph(surface, { routing, dripThresholdDegrees: 45 });
       // The dip fills to one level: water stands more than a spacing deep at
       // its bottom, and less deep than the dip, because the tilted rim spills
