@@ -106,11 +106,13 @@ describe('flow on the cantilever', () => {
     for (const routing of ['adaptive', 'multiple', 'single'] as const) {
       for (const dripThresholdDegrees of [0, 45, 90]) {
         const g = buildFlowGraph(surface, { routing, dripThresholdDegrees });
+        const rank = new Uint32Array(surfels.count);
+        g.order.forEach((i, r) => { rank[i] = r; });
         for (let i = 0; i < surfels.count; i++) {
           for (let k = g.offsets[i]; k < g.offsets[i + 1]; k++) {
-            expect(surface.rank[g.targets[k]]).toBeGreaterThan(surface.rank[i]);
-            // Water never climbs.
-            expect(y(g.targets[k])).toBeLessThanOrEqual(y(i));
+            expect(rank[g.targets[k]]).toBeGreaterThan(rank[i]);
+            // The water surface never rises.
+            expect(g.fill[g.targets[k]]).toBeLessThanOrEqual(g.fill[i]);
           }
         }
       }
@@ -208,35 +210,45 @@ describe('flow on the cantilever', () => {
     expectToFlowAlong(clinging, underside.filter((i) => alongSlope(i) < 1 - 2 * spacing), downslope);
   });
 
-  it('runs water straight down the post\'s vertical sides and out onto the plinth', () => {
+  it('runs water straight down the post\'s vertical sides, out across the plinth and off its edge', () => {
     const sides = surfelsWhere(isPostSide);
     expectToFlowAlong(graph, sides.filter((i) => y(i) > plinthTop + 2 * spacing), [0, -1, 0]);
 
     // Water from just under the slab runs down the post, crosses the crease
-    // at its foot and pools on the plinth beside it.
+    // at its foot, crosses the level plinth top and drips off the mesh.
     const source = sides.reduce((best, i) => (y(i) > y(best) ? i : best));
     expect(y(source)).toBeGreaterThan(slabBottom - spacing);
     const routed = routeFrom(graph, source);
-    let pooledOnPlinth = 0;
-    routed.pooled.forEach((water, i) => {
-      if (water === 0) return;
-      expect(isPlinthTop(i)).toBe(true);
-      expect(Math.max(Math.abs(x(i)), Math.abs(z(i)))).toBeLessThan(postHalf + 2 * spacing);
-      pooledOnPlinth += water;
-    });
-    expect(pooledOnPlinth).toBeCloseTo(1, 12);
+    expect(routed.pooled.every((water) => water === 0)).toBe(true);
+    expect(routed.leaving).toBeCloseTo(1, 12);
+    const besidePost = surfelsWhere((i) => isPlinthTop(i) && Math.max(Math.abs(x(i)), Math.abs(z(i))) < postHalf + 2 * spacing);
+    expect(besidePost.some((i) => routed.accumulated[i] > 0.5)).toBe(true);
   });
 
-  it('pools inside faces that look straight up, and drains their rims over the edge', () => {
+  it('drains level faces across to their edges along the shortest path, never pooling', () => {
     const flat = surfelsWhere((i) => surfels.normals[3 * i + 1] > 0.9999);
     const reach = (i: number) => Math.max(Math.abs(x(i)), Math.abs(z(i)));
     const slabHalf = slab.size[0] / 2;
     const plinthHalf = plinth.size[0] / 2;
-    // Two spacings in from every edge, the faces are level: nowhere is lower.
+    // Two spacings in from every edge, the faces are level: nowhere is lower,
+    // so each surfel passes all its water to one neighbour at the same
+    // height, one step nearer the edge.
     const interior = flat.filter((i) => (Math.abs(y(i) - plinthTop) < 1e-5 && reach(i) < plinthHalf - 2 * spacing)
       || (y(i) > slabBottom && reach(i) < slabHalf - 2 * spacing));
     expect(interior.length).toBeGreaterThan(1000);
-    for (const i of interior) expect(graph.fate[i]).toBe(SurfelFate.pool);
+    for (const i of interior) {
+      expect(graph.fate[i]).toBe(SurfelFate.flow);
+      expect(graph.offsets[i + 1] - graph.offsets[i]).toBe(1);
+      const j = graph.targets[graph.offsets[i]];
+      expect(y(j)).toBe(y(i));
+      expect(graph.fill[i]).toBe(y(i));
+    }
+    // Starting at the middle of the slab top, water reaches the edge in
+    // roughly as many steps as a straight line would take.
+    const middle = interior.filter((i) => y(i) > slabBottom).reduce((best, i) => (reach(i) < reach(best) ? i : best));
+    let steps = 0;
+    for (let i = middle; reach(i) < slabHalf - 2 * spacing; i = graph.targets[graph.offsets[i]]) steps++;
+    expect(steps * spacing).toBeLessThan(2.5 * slabHalf);
     // At the rim, the face beyond the edge is lower.
     const rim = flat.filter((i) => y(i) > slabBottom && reach(i) > slabHalf - 0.2 * spacing);
     expect(rim.length).toBeGreaterThan(10);
