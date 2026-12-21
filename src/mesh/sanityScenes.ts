@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, Quaternion, SphereGeometry, Vector3 } from 'three';
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Quaternion, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TriangleMesh } from './triangleMesh.ts';
 
@@ -123,6 +123,33 @@ export function createRodIntoCylinder(variant: RodVariant): TriangleMesh {
   const middle = start.clone().add(end).multiplyScalar(0.5);
   rod.translate(middle.x, middle.y, middle.z);
   return toMesh(mergeGeometries([cylinder.toNonIndexed(), rod.toNonIndexed()]));
+}
+
+/**
+ * A blade above a plate. The blade is a wedge 1 long (x) and 1 wide (z):
+ * its top slopes down 20° towards +x to a 40° knife edge along x = 0.5 at
+ * height `edgeHeight`, its underside slopes back up, and flat end caps close
+ * it at z = ±0.5. The plate, 2 × 0.1 × 2, has its top at y = 0. Water on
+ * the blade's top reaches the edge all along it, and should drip from where
+ * it arrives onto the plate in a line under the edge, not run along the
+ * edge to its ends.
+ */
+export const bladeScene = { edgeHeight: 0.5, edgeAngleDegrees: 40, length: 1, width: 1, plateSize: 2, plateThickness: 0.1 } as const;
+
+export function createBladeOverPlate(): TriangleMesh {
+  const { edgeHeight, edgeAngleDegrees, length, width, plateSize, plateThickness } = bladeScene;
+  const rise = length * Math.tan(((edgeAngleDegrees / 2) * Math.PI) / 180);
+  const tip = length / 2;
+  const shape = new Shape([
+    new Vector2(-tip, edgeHeight - rise),
+    new Vector2(tip, edgeHeight),
+    new Vector2(-tip, edgeHeight + rise),
+  ]);
+  const blade = new ExtrudeGeometry(shape, { depth: width, bevelEnabled: false });
+  blade.translate(0, 0, -width / 2);
+  const plate = new BoxGeometry(plateSize, plateThickness, plateSize);
+  plate.translate(0, -plateThickness / 2, 0);
+  return toMesh(mergeGeometries([blade.toNonIndexed(), plate.toNonIndexed()]));
 }
 
 function toMesh(geometry: BufferGeometry): TriangleMesh {

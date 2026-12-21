@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCone, createConeOnPost, createRodIntoCylinder, createSphere, sphereScene, type RodVariant } from '../mesh/sanityScenes.ts';
+import { bladeScene, createBladeOverPlate, createCone, createConeOnPost, createRodIntoCylinder, createSphere, sphereScene, type RodVariant } from '../mesh/sanityScenes.ts';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
 import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../surfels/sampling.ts';
@@ -187,6 +187,29 @@ describe('flow on a 45° cone on a post above a plate', { timeout: 30_000 }, () 
     expect(onCone).toBeCloseTo(Math.PI, 1);
     expect(landed / onCone).toBeGreaterThan(0.99);
     expect(inRing / landed).toBeGreaterThan(0.99);
+  });
+});
+
+describe('flow on a 40° blade above a plate', { timeout: 30_000 }, () => {
+  it('drips the blade\'s rain from all along its knife edge onto the plate below it', () => {
+    const s = scene('blade', createBladeOverPlate);
+    const { graph: g, surfels: { positions: p }, routed } = s;
+    const tip = bladeScene.length / 2;
+    let onBlade = 0, underEdge = 0;
+    const strips = new Float64Array(10);
+    for (let i = 0; i < g.fate.length; i++) {
+      if (p[3 * i + 1] > 1e-4) onBlade += s.rain[i];
+      if (g.fate[i] !== SurfelFate.drip || !(p[3 * i + 1] > 1e-4)) continue;
+      const j = g.targets[g.offsets[i]];
+      // On the plate, in a line under the edge: some water wraps just under
+      // the tip before it falls.
+      if (Math.abs(p[3 * j + 1]) > 1e-4 || p[3 * j] < tip - 3 * spacing || p[3 * j] > tip + 3 * spacing) continue;
+      underEdge += routed.accumulated[i];
+      strips[Math.min(9, Math.max(0, Math.floor((p[3 * j + 2] + 0.5) * 10)))] += routed.accumulated[i];
+    }
+    expect(underEdge / onBlade).toBeGreaterThan(0.99);
+    // Running along the edge would leave the middle strips dry.
+    for (const water of strips) expect(water / mean(strips)).toBeGreaterThan(0.3);
   });
 });
 
