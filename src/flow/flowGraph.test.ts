@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { TriangleMesh } from '../mesh/triangleMesh.ts';
 import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../surfels/sampling.ts';
-import { NO_LANDING } from './dripLanding.ts';
+import { findDripLandings, NO_LANDING } from './dripLanding.ts';
 import { buildFlowGraph, partitionExponent, prepareFlowSurface, SurfelFate } from './flowGraph.ts';
-import { routeRain } from './routing.ts';
+import { routeRain, uniformRain } from './routing.ts';
 
 /** A horizontal square of side `size` centred on the origin at height `y`. */
 function floor(size: number, y: number): TriangleMesh {
@@ -14,6 +14,32 @@ function floor(size: number, y: number): TriangleMesh {
     normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
     indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
   };
+}
+
+/**
+ * A closed prism from a convex polygon in the xy plane, counter-clockwise,
+ * extruded along z from -halfWidth to halfWidth, with flat normals.
+ */
+function prism(polygon: readonly (readonly [number, number])[], halfWidth: number): TriangleMesh {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const triangle = (a: number[], b: number[], c: number[]) => {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const length = Math.hypot(nn[0], nn[1], nn[2]);
+    for (const vertex of [a, b, c]) { positions.push(...vertex); normals.push(nn[0] / length, nn[1] / length, nn[2] / length); }
+  };
+  const k = polygon.length;
+  for (let i = 0; i < k; i++) {
+    const [ax, ay] = polygon[i], [bx, by] = polygon[(i + 1) % k];
+    triangle([ax, ay, halfWidth], [ax, ay, -halfWidth], [bx, by, -halfWidth]);
+    triangle([ax, ay, halfWidth], [bx, by, -halfWidth], [bx, by, halfWidth]);
+  }
+  for (let i = 1; i < k - 1; i++) {
+    triangle([...polygon[0], halfWidth], [...polygon[i], halfWidth], [...polygon[i + 1], halfWidth]);
+    triangle([...polygon[0], -halfWidth], [...polygon[i + 1], -halfWidth], [...polygon[i], -halfWidth]);
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: Uint32Array.from(positions.slice(0, positions.length / 3), (_, i) => i) };
 }
 
 describe('buildFlowGraph', () => {
@@ -208,5 +234,37 @@ describe('buildFlowGraph', () => {
     const routed = routeRain(graph, rain);
     expect(routed.leaving).toBeCloseTo(10, 9);
     expect(routed.pooled.every((water) => water === 0)).toBe(true);
+  });
+
+  it('drips water off a knife edge where it reaches it, not along the edge to its ends', () => {
+    // A wedge 2 long and 1 wide in mid air: its top slopes down 20° to a 40°
+    // knife edge along x = 1, its underside slopes back up, and end caps
+    // close it at z = ±0.5. The edge is sharper than 60°, so the underside
+    // is the far face of a thin part and water can't wrap round to it.
+    // Water on the top reaches the lip all along it and should fall there.
+    const spacing = 0.05;
+    const h = 2 * Math.tan((20 * Math.PI) / 180);
+    const mesh = prism([[-1, 1 - h], [1, 1], [-1, 1 + h]], 0.5);
+    const surfels = sampleSurfels(mesh, { spacing, seed: 1 });
+    const neighbours = buildNeighbourGraph(surfels, NEIGHBOUR_RADIUS_IN_SPACINGS * spacing);
+    const surface = prepareFlowSurface({
+      count: surfels.count, positions: surfels.positions, normals: surfels.normals,
+      neighbourOffsets: neighbours.offsets, neighbourIndices: neighbours.indices,
+      dripLanding: findDripLandings(mesh, surfels, spacing), neighbourRadius: NEIGHBOUR_RADIUS_IN_SPACINGS * spacing,
+    });
+    const graph = buildFlowGraph(surface);
+    const routed = routeRain(graph, uniformRain(surfels.normals, surfels.areas));
+    expect(routed.pooled.every((water) => water === 0)).toBe(true);
+    // Water leaving the mesh, per 0.1-wide strip along the edge.
+    const strips = new Float64Array(10);
+    for (let i = 0; i < surfels.count; i++) {
+      if (graph.fate[i] !== SurfelFate.dripOffMesh) continue;
+      const z = surfels.positions[3 * i + 2];
+      strips[Math.min(9, Math.max(0, Math.floor((z + 0.5) * 10)))] += routed.accumulated[i];
+    }
+    const mean = routed.leaving / strips.length;
+    // Running along the edge would send it all to the end strips.
+    expect((strips[0] + strips[9]) / routed.leaving).toBeLessThan(0.4);
+    for (const water of strips) expect(water / mean).toBeGreaterThan(0.3);
   });
 });
