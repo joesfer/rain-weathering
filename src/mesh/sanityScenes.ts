@@ -1,4 +1,4 @@
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Quaternion, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
+import { BoxGeometry, PlaneGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, ExtrudeGeometry, Quaternion, Shape, SphereGeometry, Vector2, Vector3 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TriangleMesh } from './triangleMesh.ts';
 
@@ -150,6 +150,24 @@ export function createBladeOverPlate(): TriangleMesh {
   const plate = new BoxGeometry(plateSize, plateThickness, plateSize);
   plate.translate(0, -plateThickness / 2, 0);
   return toMesh(mergeGeometries([blade.toNonIndexed(), plate.toNonIndexed()]));
+}
+
+/**
+ * A flat plate 1 wide and 2 long, tilted 70° from the horizontal, its lower
+ * edge on y = 0 and facing +z. Uniform rain lands evenly on it and runs
+ * straight down, so without patina the water per unit width grows linearly
+ * down the plate and is the same everywhere across it; any streak is sampling
+ * noise or feedback. Used to check that patina streaks keep the same spacing
+ * when the surfel spacing changes.
+ */
+export const wallScene = { width: 1, length: 2, tiltDegrees: 70 } as const;
+
+export function createWall(): TriangleMesh {
+  const { width, length, tiltDegrees } = wallScene;
+  const g = new PlaneGeometry(width, length, 64, 128);
+  g.translate(0, length / 2, 0);
+  g.rotateX(-(90 - tiltDegrees) * Math.PI / 180);
+  return toMesh(g);
 }
 
 function toMesh(geometry: BufferGeometry): TriangleMesh {

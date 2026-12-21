@@ -15,6 +15,7 @@ import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import type { RoutingMode } from '../flow/flowGraph.ts';
 import { loadFlowView } from '../flow/flowView.ts';
+import { loadPatinaView } from '../patina/patinaView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents } from './colourMapping.ts';
 import { createControls } from './controls.ts';
@@ -64,7 +65,19 @@ async function main(): Promise<void> {
     flow.settings.routing = routing;
     flow.update();
   }
-  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
+  // `patina=<years>` builds up the patina for that many whole years over the flow
+  // graph; `height` (real height in metres), `width` (rivulet width in
+  // metres), `wander` (degrees) and `seed` override its defaults. Flow lines
+  // then show the last year's water, running in separate rivulets.
+  const patinaYears = Number(params.get('patina'));
+  const numberParam = (name: string) => (params.has(name) && Number.isFinite(Number(params.get(name))) ? Number(params.get(name)) : undefined);
+  const patina = flow && patinaYears > 0
+    ? await loadPatinaView(cache, flow, Object.fromEntries(Object.entries({
+      years: patinaYears, realHeightMetres: numberParam('height'), rivuletWidthMetres: numberParam('width'), wanderDegrees: numberParam('wander'), seed: numberParam('seed'),
+    }).filter(([, v]) => v !== undefined)))
+    : null;
+  if (patina) console.info('patina options', patina.options);
+  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...(patina?.attributes ?? [])]);
 
   const vertexPositions = await cache.load(q.meshPositions, 'float32');
   const vertexNormals = await cache.load(q.meshNormals, 'float32');
@@ -112,7 +125,7 @@ async function main(): Promise<void> {
       vertexTransferStale = false;
     }
     if (showing('flowLines') && flowLinesStale && flow && renderer.flowLines) {
-      const { graph, routed } = flow.current();
+      const { graph, routed } = patina ? patina.current() : flow.current();
       renderer.flowLines.update(graph, routed);
       flowLinesStale = false;
     }
@@ -258,8 +271,9 @@ async function main(): Promise<void> {
 
   const reroute = () => {
     flow!.update();
+    patina?.update();
     flowLinesStale = true;
-    if (state.quantity === 'flow' || state.quantity === 'drips') uploadValues();
+    if (state.quantity === 'flow' || state.quantity === 'drips' || (patina?.attributes.has(state.quantity) ?? false)) uploadValues();
     requestRedraw(false);
   };
   const describe = () => controls.setStatus([...caption().slice(1), `last redraw ${lastRedrawMs.toFixed(1)} ms at ${canvas.width} × ${canvas.height}`]);
