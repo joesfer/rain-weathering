@@ -22,6 +22,11 @@ import { gatherIntoRivulets } from './rivulets.ts';
  * year's rain, updates the means, and moves the colour towards what they
  * call for. Rivulets keep their tracks from year to year.
  *
+ * The colour is a stand-in until corrosion of the metal itself is simulated.
+ * It clips: any surfel that landed rain alone turns fully green looks the
+ * same, so rivulets crossing rained-on metal do not show in it. Judge the
+ * water by `runoff`, not by the colour.
+ *
  * Lengths in metres are converted with the model's real height, because
  * scans and models come in arbitrary units.
  */
