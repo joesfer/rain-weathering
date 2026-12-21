@@ -15,6 +15,7 @@ import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import type { RoutingMode } from '../flow/flowGraph.ts';
 import { loadFlowView } from '../flow/flowView.ts';
+import { loadPatinaView } from '../patina/patinaView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents } from './colourMapping.ts';
 import { createControls } from './controls.ts';
@@ -64,7 +65,19 @@ async function main(): Promise<void> {
     flow.settings.routing = routing;
     flow.update();
   }
-  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
+  // `patina=<years>` runs the stateful patina for that many years over the
+  // flow graph; `feedback`, `height` (real height in metres) and `width`
+  // (rivulet width in metres) override its defaults. Flow lines then show
+  // the last year's water, routed with the patina's biased shares.
+  const patinaYears = Number(params.get('patina'));
+  const numberParam = (name: string) => (params.has(name) && Number.isFinite(Number(params.get(name))) ? Number(params.get(name)) : undefined);
+  const patina = flow && patinaYears > 0
+    ? await loadPatinaView(cache, flow, Object.fromEntries(Object.entries({
+      years: patinaYears, feedback: numberParam('feedback'), realHeightMetres: numberParam('height'), rivuletWidthMetres: numberParam('width'),
+    }).filter(([, v]) => v !== undefined)))
+    : null;
+  if (patina) console.info('patina options', patina.options);
+  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...(patina?.attributes ?? [])]);
 
   const vertexPositions = await cache.load(q.meshPositions, 'float32');
   const vertexNormals = await cache.load(q.meshNormals, 'float32');
@@ -112,7 +125,7 @@ async function main(): Promise<void> {
       vertexTransferStale = false;
     }
     if (showing('flowLines') && flowLinesStale && flow && renderer.flowLines) {
-      const { graph, routed } = flow.current();
+      const { graph, routed } = patina ? patina.last : flow.current();
       renderer.flowLines.update(graph, routed);
       flowLinesStale = false;
     }

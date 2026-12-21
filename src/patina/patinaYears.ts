@@ -1,5 +1,5 @@
 import type { FlowGraph } from '../flow/flowGraph.ts';
-import { routeRain } from '../flow/routing.ts';
+import { routeRain, type RoutedWater } from '../flow/routing.ts';
 import { createRandom } from '../random.ts';
 import { buildGrid } from '../surfels/spatialGrid.ts';
 import { normalsAgree } from '../surfels/surfels.ts';
@@ -92,6 +92,10 @@ export interface PatinaYear {
   readonly washing: Float64Array;
   readonly wettability: Float32Array;
   readonly colour: Float32Array;
+  /** The flow graph this year's water was routed over, with its biased shares. */
+  readonly graph: FlowGraph;
+  /** This year's water routed over `graph`. */
+  readonly routed: RoutedWater;
 }
 
 /** Averages over the surfels within a radius on the same side, Gaussian weighted. */
@@ -197,7 +201,7 @@ export function runPatina(inputs: PatinaInputs, options: PatinaOptions = default
       wettability[i] += options.rate * (wetTarget - wettability[i]);
       colour[i] += options.rate * (colourTarget - colour[i]);
     }
-    last = { year, direction, washing, wettability: wettability.slice(), colour: colour.slice() };
+    last = { year, direction, washing, wettability: wettability.slice(), colour: colour.slice(), graph: { ...graph, fractions: fractions.slice() }, routed };
     onYear?.(last);
   }
   return last;
