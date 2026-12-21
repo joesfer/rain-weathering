@@ -125,7 +125,7 @@ async function main(): Promise<void> {
       vertexTransferStale = false;
     }
     if (showing('flowLines') && flowLinesStale && flow && renderer.flowLines) {
-      const { graph, routed } = patina ? patina.last : flow.current();
+      const { graph, routed } = patina ? patina.current() : flow.current();
       renderer.flowLines.update(graph, routed);
       flowLinesStale = false;
     }
@@ -271,8 +271,9 @@ async function main(): Promise<void> {
 
   const reroute = () => {
     flow!.update();
+    patina?.update();
     flowLinesStale = true;
-    if (state.quantity === 'flow' || state.quantity === 'drips') uploadValues();
+    if (state.quantity === 'flow' || state.quantity === 'drips' || (patina?.attributes.has(state.quantity) ?? false)) uploadValues();
     requestRedraw(false);
   };
   const describe = () => controls.setStatus([...caption().slice(1), `last redraw ${lastRedrawMs.toFixed(1)} ms at ${canvas.width} × ${canvas.height}`]);

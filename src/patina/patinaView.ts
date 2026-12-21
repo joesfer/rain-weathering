@@ -11,7 +11,10 @@ export const DEFAULT_RIVULET_WIDTH_IN_SPACINGS = 4;
 
 export interface PatinaView {
   readonly options: PatinaOptions;
-  readonly last: PatinaYear;
+  /** The last year of the latest run. */
+  current(): PatinaYear;
+  /** Reruns the years over the flow view's current graph, after a routing or drip change. */
+  update(): void;
   readonly attributes: ReadonlyMap<string, SurfelAttribute>;
 }
 
@@ -37,10 +40,11 @@ export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partia
     rivuletWidthMetres: DEFAULT_RIVULET_WIDTH_IN_SPACINGS * metresPerSpacing,
     ...given,
   };
-  const last = runPatina({
+  const run = () => runPatina({
     count, positions, normals, areas, spacing, graph: flow.current().graph,
     calmRain, windRain, directions: windRain.length / count,
   }, options);
+  let last = run();
   const attributes = new Map<string, SurfelAttribute>([
     ['patinaColour', { label: `Patina colour after ${options.years} years (0 dark, 1 green)`, values: () => ({ values: last.colour, mapping: { kind: 'linear', low: 0, high: 1 } }) }],
     ['wettability', { label: `Wettability after ${options.years} years`, values: () => ({ values: last.wettability, mapping: linearMapping(last.wettability) }) }],
@@ -52,5 +56,5 @@ export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partia
       },
     }],
   ]);
-  return { options, last, attributes };
+  return { options, attributes, current: () => last, update() { last = run(); } };
 }
