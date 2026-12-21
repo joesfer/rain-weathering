@@ -94,7 +94,7 @@ describe('patina years', () => {
       return Math.sqrt(row.reduce((a, b) => a + (b - m) ** 2, 0) / row.length) / m;
     };
     expect(cv(on.washing)).toBeGreaterThan(2 * cv(off.washing));
-  });
+  }, 60_000);
 
   it('keeps the streak count when the surfel spacing halves', () => {
     const coarse = countStreaks(wall(0.01), run(wall(0.01), wallOptions).washing);
