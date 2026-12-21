@@ -143,6 +143,30 @@ Water also **drips from a free edge**: the lip of a knife edge, a fin or a thin 
 
 The **sweep order** is a topological order of the edges: the water surface never rises along an edge, and each edge leads to a lower water surface, or down the film's potential at the same one, so the graph has no cycles and one sweep routes a rain event, conserving water: the rain in equals the water pooled plus the water dripping off the mesh.
 
+## Patina
+
+With `patina=<years>` in the URL, the page ages the metal year by year from bare bronze and shows its colour (`src/patina/`). The quantity picker also gets the thickness of each layer.
+
+- **Water runs in rivulets** (`rivulets.ts`). Each surfel sends all its water one way, so tracks form with dry metal between them. The tracks drift slowly over the years.
+- **Four layers grow on each surfel**, in micrometres (`corrosion.ts`): brown oxide, which slows down as it thickens; green patina, which grows steadily where rain washes the metal; green left by water carrying copper from further up; and soot, which settles everywhere and is washed off.
+- **Water carries copper** (`carry.ts`). Washed metal gives copper to the water, which leaves it where drops hang, water stands or a film dries.
+- **The metal is uneven**: smooth noise makes some patches corrode faster than others.
+- **Colour comes from the stack** (`layerColour.ts`): each layer is a translucent coating over the metal (Kubelka and Munk 1931, as used by Dorsey and Hanrahan 1996).
+
+Oxide and green rates are set from measured century-old roofs. The soot rate, the patch size, how fast tracks drift and the layer colours are set by eye against one photo.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `height` | real height of the model, in metres | 1.8 |
+| `width` | rivulet width, in metres | 0.005 |
+| `wander` | largest angle a bump turns a rivulet, in degrees | 25 |
+| `shift` | years for the tracks to become entirely different | 120 |
+| `soot` | soot settling per year under an open sky, in µm | 0.12 |
+| `uneven` | strength of the uneven metal; 0 turns it off | 0.85 |
+| `seed` | picks different tracks | 1 |
+
+Tracks need surfels at most half a rivulet width apart. The cached dragon and teapot are coarser than that at a height of 1.8 m, so their tracks look speckled.
+
 ## The page
 
 `index.html` with `src/viewer/main.ts` shows any per-surfel quantity as a continuous field over the original mesh, at screen resolution, drawn with WebGPU (raw WGSL; three.js supplies only the camera maths and orbit controls). The simulation's resolution is the surfel spacing; the display adds no second limit from the mesh's tessellation.
@@ -188,7 +212,7 @@ Evaluating the field in the mesh's own fragment shader would repeat the lookup f
 
 One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
 
-URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`).
+URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Patina](#patina)).
 
 ## Rays
 

@@ -19,6 +19,8 @@ export type ColourMapping =
   | { readonly kind: 'log'; readonly top: number; readonly decades: number }
   /** A unit vector per surfel (three values), each component mapped from [-1, 1] to [0, 1]. */
   | { readonly kind: 'direction' }
+  /** A linear RGB colour per surfel (three values), shown as it is. */
+  | { readonly kind: 'colour' }
   /** A category index per surfel, coloured from `categories`. */
   | { readonly kind: 'categorical'; readonly categories: ReadonlyArray<{ readonly label: string; readonly colour: Rgb }> };
 
@@ -42,7 +44,7 @@ export const MAX_CATEGORIES = 4;
 
 /** Values per surfel under `mapping`. */
 export function valueComponents(mapping: ColourMapping): 1 | 3 {
-  return mapping.kind === 'direction' ? 3 : 1;
+  return mapping.kind === 'direction' || mapping.kind === 'colour' ? 3 : 1;
 }
 
 /** Spans the ramp from the smallest value to the largest. */
@@ -65,6 +67,12 @@ export function logMapping(values: ArrayLike<number>, decades = 6): ColourMappin
 }
 
 export const directionMapping: ColourMapping = { kind: 'direction' };
+
+/** A linear colour channel as the display expects it (sRGB), clamped to [0, 1]. */
+export function toDisplay(linear: number): number {
+  const x = Math.min(1, Math.max(0, linear));
+  return x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055;
+}
 
 /** Writes the viridis colour for `t` in [0, 1] into `out` at `offset`, clamping `t`. */
 export function viridis(t: number, out: Float32Array, offset: number): void {
@@ -104,6 +112,9 @@ export function mapColour(mapping: ColourMapping, values: ArrayLike<number>, ind
       out[offset + 2] = 0.5 * (z / length) + 0.5;
       return;
     }
+    case 'colour':
+      for (let c = 0; c < 3; c++) out[offset + c] = toDisplay(values[3 * index + c]);
+      return;
     case 'categorical': {
       const categories = mapping.categories;
       const k = Math.min(categories.length - 1, Math.max(0, Math.round(values[index])));
@@ -129,6 +140,8 @@ export function describeMapping(mapping: ColourMapping): string {
       return `log scale, 1e${(mapping.top - mapping.decades).toFixed(1)} to 1e${mapping.top.toFixed(1)}`;
     case 'direction':
       return 'x, y, z as red, green, blue';
+    case 'colour':
+      return 'true colour';
     case 'categorical':
       return mapping.categories.map((c) => c.label).join(', ');
   }

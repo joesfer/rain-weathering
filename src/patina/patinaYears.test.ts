@@ -43,14 +43,16 @@ function heightShare(surfels: Surfels, i: number): number {
   return (surfels.positions[3 * i + 1] - bottom) / wallHeight;
 }
 
-/** The wall stands for half a metre by one metre, with 1 cm rivulets: two spacings of 0.01. */
+/** The wall stands for half a metre by one metre, with 1 cm rivulets: two spacings of 0.01. The rivulets stay in place. */
 const wallOptions: PatinaOptions = {
-  ...defaultPatinaOptions, realHeightMetres: wallHeight / 2, rivuletWidthMetres: 0.01, wanderLengthMetres: 0.05, windShare: 0,
+  ...defaultPatinaOptions, realHeightMetres: wallHeight / 2, rivuletWidthMetres: 0.01, wanderLengthMetres: 0.05, windShare: 0, yearsToShift: Infinity,
 };
 
-function run(w: Wall, options: PatinaOptions = wallOptions, graph = w.graph): PatinaYear {
-  const { surfels: s, calm, spacing } = w;
-  return runPatina({ count: s.count, positions: s.positions, normals: s.normals, areas: s.areas, spacing, graph, calmRain: calm }, options);
+function run(w: Wall, options: PatinaOptions = wallOptions, onYear?: (year: PatinaYear) => void): PatinaYear {
+  const { surfels: s, graph, calm, spacing } = w;
+  return runPatina({
+    count: s.count, positions: s.positions, normals: s.normals, areas: s.areas, spacing, graph, skyVisibility: new Float64Array(s.count).fill(0.5), calmRain: calm,
+  }, options, onYear);
 }
 
 /** Green tracks crossing a level line across the wall's upper face, averaged over three heights and eight seeds. */
@@ -86,25 +88,31 @@ describe('patina years', () => {
     expect(pooled + routed.leaving).toBeCloseTo(routed.rainTotal, 9);
   });
 
-  it('leaves dry, dark metal between the rivulets where the average wets everything', () => {
+  it('leaves dry, sooty metal between green rivulets, where the average wets everything', () => {
     const w = wall(0.01);
     const rain = w.calm.map((c, i) => c * w.surfels.areas[i]);
     const averaged = routeRain(w.graph, rain).accumulated;
-    const { routed, colour } = run(w);
-    let n = 0, wetAveraged = 0, wetRivulets = 0, dark = 0, green = 0;
+    const { routed, runoff, layers } = run(w, { ...wallOptions, unevenness: 0 });
+    let n = 0, wetAveraged = 0, wetRivulets = 0;
+    const track = { count: 0, green: 0, soot: 0 }, between = { count: 0, green: 0, soot: 0 };
     for (let i = 0; i < w.surfels.count; i++) {
       const h = heightShare(w.surfels, i);
       if (w.surfels.normals[3 * i + 1] < 0.1 || h < 0.1 || h > 0.5) continue;
       n++;
       if (averaged[i] > 0) wetAveraged++;
       if (routed.accumulated[i] > 0) wetRivulets++;
-      if (colour[i] < 0.1) dark++;
-      if (colour[i] > 0.8) green++;
+      const group = runoff[i] > 0.1 ? track : runoff[i] === 0 ? between : undefined;
+      if (!group) continue;
+      group.count++;
+      group.green += layers.green[i];
+      group.soot += layers.soot[i];
     }
     expect(wetAveraged / n).toBeGreaterThan(0.95);
     expect(wetRivulets / n).toBeLessThan(0.4);
-    expect(dark / n).toBeGreaterThan(0.3);
-    expect(green / n).toBeGreaterThan(0.1);
+    expect(track.count / n).toBeGreaterThan(0.1);
+    expect(between.count / n).toBeGreaterThan(0.2);
+    expect(track.green / track.count).toBeGreaterThan(10 * (between.green / between.count));
+    expect(track.soot / track.count).toBeLessThan(0.2 * (between.soot / between.count));
   });
 
   it('keeps the number of tracks when the surfel spacing halves', () => {
@@ -114,13 +122,33 @@ describe('patina years', () => {
     expect(Math.abs(fine - coarse) / coarse).toBeLessThan(0.15);
   }, 60_000);
 
-  it('greens steadily: no surfel loses colour under steady rain', () => {
-    const w = wall(0.02);
-    let before: Float32Array | undefined;
-    const { surfels: s, graph, calm, spacing } = w;
-    runPatina({ count: s.count, positions: s.positions, normals: s.normals, areas: s.areas, spacing, graph, calmRain: calm }, wallOptions, ({ colour }) => {
-      if (before) for (let i = 0; i < s.count; i++) expect(colour[i]).toBeGreaterThanOrEqual(before[i] - 1e-6);
-      before = colour;
+  it('moves the rivulets a little at a time', () => {
+    const w = wall(0.01);
+    const wet: Uint8Array[] = [];
+    run(w, { ...wallOptions, yearsToShift: 20, years: 26 }, ({ year, routed }) => {
+      if (year === 5 || year === 6 || year === 26) wet.push(Uint8Array.from(routed.accumulated, (q) => (q > 0 ? 1 : 0)));
     });
+    /** Share of the surfels wet in the first five years that are still wet. */
+    const kept = (later: Uint8Array) => later.reduce((n, v, i) => n + v * wet[0][i], 0) / wet[0].reduce((a, b) => a + b, 0);
+    expect(kept(wet[1])).toBeLessThan(0.98);
+    expect(kept(wet[1])).toBeGreaterThan(kept(wet[2]));
+  });
+
+  it('corrodes the metal at the average rate however uneven it is', () => {
+    const w = wall(0.02);
+    const mean = (unevenness: number) => {
+      const { layers } = run(w, { ...wallOptions, unevenness });
+      // The top fifth is washed evenly, so its mean green follows the mean rate.
+      let sum = 0, total = 0, low = Infinity, high = 0;
+      for (let i = 0; i < w.surfels.count; i++) {
+        sum += layers.green[i] * w.surfels.areas[i];
+        total += w.surfels.areas[i];
+        if (w.calm[i] > 0) { low = Math.min(low, layers.green[i]); high = Math.max(high, layers.green[i]); }
+      }
+      return { mean: sum / total, spread: high / low };
+    };
+    const even = mean(0), uneven = mean(0.85);
+    expect(Math.abs(uneven.mean / even.mean - 1)).toBeLessThan(0.15);
+    expect(uneven.spread).toBeGreaterThan(3 * even.spread);
   });
 });
