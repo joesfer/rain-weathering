@@ -65,15 +65,15 @@ async function main(): Promise<void> {
     flow.settings.routing = routing;
     flow.update();
   }
-  // `patina=<years>` runs the stateful patina for that many years over the
-  // flow graph; `feedback`, `height` (real height in metres) and `width`
-  // (rivulet width in metres) override its defaults. Flow lines then show
-  // the last year's water, routed with the patina's biased shares.
+  // `patina=<years>` builds up the patina for that many whole years over the flow
+  // graph; `height` (real height in metres), `width` (rivulet width in
+  // metres), `wander` (degrees) and `seed` override its defaults. Flow lines
+  // then show the last year's water, running in separate rivulets.
   const patinaYears = Number(params.get('patina'));
   const numberParam = (name: string) => (params.has(name) && Number.isFinite(Number(params.get(name))) ? Number(params.get(name)) : undefined);
   const patina = flow && patinaYears > 0
     ? await loadPatinaView(cache, flow, Object.fromEntries(Object.entries({
-      years: patinaYears, feedback: numberParam('feedback'), realHeightMetres: numberParam('height'), rivuletWidthMetres: numberParam('width'),
+      years: patinaYears, realHeightMetres: numberParam('height'), rivuletWidthMetres: numberParam('width'), wanderDegrees: numberParam('wander'), seed: numberParam('seed'),
     }).filter(([, v]) => v !== undefined)))
     : null;
   if (patina) console.info('patina options', patina.options);

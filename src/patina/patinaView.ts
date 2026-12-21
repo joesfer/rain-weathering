@@ -2,12 +2,9 @@ import { surfelQuantityNames as q } from '../cache/format.ts';
 import type { Cache } from '../cache/readCache.ts';
 import type { FlowView } from '../flow/flowView.ts';
 import { rainQuantityNames } from '../rain/rainQuantities.ts';
-import { linearMapping, logMapping } from '../viewer/colourMapping.ts';
+import { logMapping } from '../viewer/colourMapping.ts';
 import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
 import { defaultPatinaOptions, runPatina, unitsPerMetre, type PatinaOptions, type PatinaYear } from './patinaYears.ts';
-
-/** How many surfel spacings the default rivulet width spans: fewer and streaks follow the sampling. */
-export const DEFAULT_RIVULET_WIDTH_IN_SPACINGS = 4;
 
 export interface PatinaView {
   readonly options: PatinaOptions;
@@ -20,8 +17,8 @@ export interface PatinaView {
 
 /**
  * Runs the patina years over a cache's flow graph for the page. Options not
- * given keep their defaults, except the rivulet width, which defaults to
- * `DEFAULT_RIVULET_WIDTH_IN_SPACINGS` spacings at the given real height.
+ * given keep their defaults; a rivulet is widened to one surfel spacing where
+ * the cache is too coarse for the width asked for.
  */
 export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partial<PatinaOptions>): Promise<PatinaView> {
   const [positions, normals, areas, calmRain, windRain] = await Promise.all([
@@ -33,13 +30,11 @@ export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partia
   ]);
   const count = cache.manifest.surfelCount;
   const spacing = cache.manifest.spacing;
-  const realHeightMetres = given.realHeightMetres ?? defaultPatinaOptions.realHeightMetres;
-  const metresPerSpacing = spacing / unitsPerMetre(positions, count, realHeightMetres);
-  const options: PatinaOptions = {
-    ...defaultPatinaOptions,
-    rivuletWidthMetres: DEFAULT_RIVULET_WIDTH_IN_SPACINGS * metresPerSpacing,
-    ...given,
-  };
+  const options: PatinaOptions = { ...defaultPatinaOptions, ...given };
+  const metresPerSpacing = spacing / unitsPerMetre(positions, count, options.realHeightMetres);
+  if (options.rivuletWidthMetres < 2 * metresPerSpacing) {
+    console.info(`patina: surfels are ${(1000 * metresPerSpacing).toFixed(1)} mm apart, more than half the ${(1000 * options.rivuletWidthMetres).toFixed(1)} mm rivulet width, so the number of tracks depends on the sampling`);
+  }
   const run = () => runPatina({
     count, positions, normals, areas, spacing, graph: flow.current().graph,
     calmRain, windRain, directions: windRain.length / count,
@@ -47,9 +42,8 @@ export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partia
   let last = run();
   const attributes = new Map<string, SurfelAttribute>([
     ['patinaColour', { label: `Patina colour after ${options.years} years (0 dark, 1 green)`, values: () => ({ values: last.colour, mapping: { kind: 'linear', low: 0, high: 1 } }) }],
-    ['wettability', { label: `Wettability after ${options.years} years`, values: () => ({ values: last.wettability, mapping: linearMapping(last.wettability) }) }],
     ['patinaFlow', {
-      label: `Accumulated flow in year ${options.years}, with patina (log)`,
+      label: `Flow in separate rivulets, year ${options.years} (log)`,
       values: () => {
         const values = Float32Array.from(last.routed.accumulated);
         return { values, mapping: logMapping(values) };

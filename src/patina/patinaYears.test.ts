@@ -6,10 +6,14 @@ import { createWall, wallScene } from '../mesh/sanityScenes.ts';
 import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../surfels/sampling.ts';
 import type { Surfels } from '../surfels/surfels.ts';
-import { biasFractions, defaultPatinaOptions, runPatina, type PatinaOptions, type PatinaYear } from './patinaYears.ts';
+import { defaultPatinaOptions, runPatina, type PatinaOptions, type PatinaYear } from './patinaYears.ts';
+
+/** The wall's own height, in model units. */
+const wallHeight = wallScene.length * Math.sin((wallScene.tiltDegrees * Math.PI) / 180);
 
 interface Wall { surfels: Surfels; graph: FlowGraph; calm: Float64Array; spacing: number }
 
+/** The tilted wall, with rain landing on its top fifth only: the rest is sheltered and wetted from above. */
 const walls = new Map<number, Wall>();
 function wall(spacing: number): Wall {
   let w = walls.get(spacing);
@@ -24,82 +28,99 @@ function wall(spacing: number): Wall {
       dripLanding: findDripLandings(mesh, surfels, spacing), neighbourRadius: radius,
     }));
     const calm = new Float64Array(surfels.count);
-    for (let i = 0; i < surfels.count; i++) calm[i] = Math.max(0, surfels.normals[3 * i + 1]);
+    for (let i = 0; i < surfels.count; i++) {
+      if (heightShare(surfels, i) > 0.8) calm[i] = Math.max(0, surfels.normals[3 * i + 1]);
+    }
     w = { surfels, graph, calm, spacing };
     walls.set(spacing, w);
   }
   return w;
 }
 
-/** The wall's model units are metres: its real height is its own height. */
-const wallHeight = wallScene.length * Math.sin((wallScene.tiltDegrees * Math.PI) / 180);
-const wallOptions: PatinaOptions = { ...defaultPatinaOptions, realHeightMetres: wallHeight, rivuletWidthMetres: 0.04, windShare: 0, feedback: 2 };
+let bottom: number | undefined;
+function heightShare(surfels: Surfels, i: number): number {
+  bottom ??= surfels.positions.reduce((lo, v, k) => (k % 3 === 1 ? Math.min(lo, v) : lo), Infinity);
+  return (surfels.positions[3 * i + 1] - bottom) / wallHeight;
+}
 
-function run(w: Wall, options: PatinaOptions): PatinaYear {
-  const { surfels: s, graph, calm, spacing } = w;
+/** The wall stands for half a metre by one metre, with 1 cm rivulets: two spacings of 0.01. */
+const wallOptions: PatinaOptions = {
+  ...defaultPatinaOptions, realHeightMetres: wallHeight / 2, rivuletWidthMetres: 0.01, wanderLengthMetres: 0.05, windShare: 0,
+};
+
+function run(w: Wall, options: PatinaOptions = wallOptions, graph = w.graph): PatinaYear {
+  const { surfels: s, calm, spacing } = w;
   return runPatina({ count: s.count, positions: s.positions, normals: s.normals, areas: s.areas, spacing, graph, calmRain: calm }, options);
 }
 
-/**
- * Streaks crossing the band 0.3 to 0.4 up the wall: water per width binned
- * across the wall in 2 cm bins, smoothed, and counted where it rises above
- * its mean plus half its standard deviation.
- */
-function countStreaks(w: Wall, washing: Float64Array): number {
-  const bins = 50;
-  const sum = new Float64Array(bins), n = new Float64Array(bins);
-  const p = w.surfels.positions;
-  for (let i = 0; i < w.surfels.count; i++) {
-    if (Math.abs(p[3 * i + 1] - 0.35) > 0.05) continue;
-    const b = Math.min(bins - 1, Math.max(0, Math.floor((p[3 * i] + 0.5) * bins)));
-    sum[b] += washing[i];
-    n[b]++;
+/** Green tracks crossing a level line across the wall's upper face, averaged over three heights and eight seeds. */
+function countTracks(w: Wall): number {
+  const cells = 500, half = 0.01;
+  let total = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const { runoff } = run(w, { ...wallOptions, seed, years: 1 });
+    for (const height of [0.6, 0.4, 0.2]) {
+      const wet = new Uint8Array(cells);
+      for (let i = 0; i < w.surfels.count; i++) {
+        if (w.surfels.normals[3 * i + 1] < 0.1 || w.surfels.normals[3 * i + 1] > 0.6) continue;
+        if (Math.abs(heightShare(w.surfels, i) - height) * wallHeight > 0.006 || runoff[i] < 0.02) continue;
+        const x = w.surfels.positions[3 * i] + 0.5;
+        for (let c = Math.max(0, Math.floor((x - half) * cells)); c < Math.min(cells, (x + half) * cells); c++) wet[c] = 1;
+      }
+      for (let c = 1; c < cells; c++) if (wet[c] && !wet[c - 1]) total++;
+    }
   }
-  const raw = Array.from(sum, (v, b) => (n[b] ? v / n[b] : 0));
-  const smooth = raw.map((_, b) => 0.25 * raw[Math.max(0, b - 1)] + 0.5 * raw[b] + 0.25 * raw[Math.min(bins - 1, b + 1)]);
-  const mean = smooth.reduce((a, b) => a + b, 0) / bins;
-  const sd = Math.sqrt(smooth.reduce((a, b) => a + (b - mean) ** 2, 0) / bins);
-  let count = 0;
-  for (let b = 1; b < bins; b++) if (smooth[b] > mean + 0.5 * sd && smooth[b - 1] <= mean + 0.5 * sd) count++;
-  return count;
+  return total / 24;
 }
 
 describe('patina years', () => {
-  it('routes exactly as without patina when feedback is off', () => {
+  it('sends all of a surfel\'s water one way, and loses none', () => {
     const w = wall(0.02);
-    const year = run(w, { ...wallOptions, feedback: 0, years: 3 });
-    const plain = routeRain(w.graph, w.calm.map((c, i) => c * w.surfels.areas[i]));
-    for (let i = 0; i < w.surfels.count; i++) expect(year.washing[i]).toBeCloseTo(plain.accumulated[i] / w.spacing, 9);
-  });
-
-  it('keeps every surfel\'s biased shares summing to 1', () => {
-    const w = wall(0.02);
-    const wet = Float64Array.from({ length: w.surfels.count }, (_, i) => (i * 0.37) % 1);
-    const out = new Float64Array(w.graph.fractions.length);
-    biasFractions(w.graph, w.surfels.positions, wet, 4, 0.04, out);
+    const { graph, routed } = run(w);
     for (let i = 0; i < w.surfels.count; i++) {
-      let s = 0;
-      for (let k = w.graph.offsets[i]; k < w.graph.offsets[i + 1]; k++) s += out[k];
-      if (w.graph.offsets[i + 1] > w.graph.offsets[i]) expect(s).toBeCloseTo(1, 12);
+      const shares = Array.from(graph.fractions.subarray(graph.offsets[i], graph.offsets[i + 1]));
+      if (shares.length) expect(shares.filter((s) => s === 1).length).toBe(1);
+      expect(shares.every((s) => s === 0 || s === 1)).toBe(true);
     }
+    const pooled = routed.pooled.reduce((a, b) => a + b, 0);
+    expect(pooled + routed.leaving).toBeCloseTo(routed.rainTotal, 9);
   });
 
-  it('turns sheet flow into streaks', () => {
+  it('leaves dry, dark metal between the rivulets where the average wets everything', () => {
     const w = wall(0.01);
-    const off = run(w, { ...wallOptions, feedback: 0 });
-    const on = run(w, wallOptions);
-    const cv = (v: Float64Array) => {
-      const row = Array.from(v).filter((_, i) => Math.abs(w.surfels.positions[3 * i + 1] - 0.35) < 0.0075);
-      const m = row.reduce((a, b) => a + b, 0) / row.length;
-      return Math.sqrt(row.reduce((a, b) => a + (b - m) ** 2, 0) / row.length) / m;
-    };
-    expect(cv(on.washing)).toBeGreaterThan(2 * cv(off.washing));
+    const rain = w.calm.map((c, i) => c * w.surfels.areas[i]);
+    const averaged = routeRain(w.graph, rain).accumulated;
+    const { routed, colour } = run(w);
+    let n = 0, wetAveraged = 0, wetRivulets = 0, dark = 0, green = 0;
+    for (let i = 0; i < w.surfels.count; i++) {
+      const h = heightShare(w.surfels, i);
+      if (w.surfels.normals[3 * i + 1] < 0.1 || h < 0.1 || h > 0.5) continue;
+      n++;
+      if (averaged[i] > 0) wetAveraged++;
+      if (routed.accumulated[i] > 0) wetRivulets++;
+      if (colour[i] < 0.1) dark++;
+      if (colour[i] > 0.8) green++;
+    }
+    expect(wetAveraged / n).toBeGreaterThan(0.95);
+    expect(wetRivulets / n).toBeLessThan(0.4);
+    expect(dark / n).toBeGreaterThan(0.3);
+    expect(green / n).toBeGreaterThan(0.1);
+  });
+
+  it('keeps the number of tracks when the surfel spacing halves', () => {
+    const coarse = countTracks(wall(0.01));
+    const fine = countTracks(wall(0.005));
+    expect(coarse).toBeGreaterThan(4);
+    expect(Math.abs(fine - coarse) / coarse).toBeLessThan(0.15);
   }, 60_000);
 
-  it('keeps the streak count when the surfel spacing halves', () => {
-    const coarse = countStreaks(wall(0.01), run(wall(0.01), wallOptions).washing);
-    const fine = countStreaks(wall(0.005), run(wall(0.005), wallOptions).washing);
-    expect(coarse).toBeGreaterThan(3);
-    expect(Math.abs(fine - coarse)).toBeLessThanOrEqual(Math.ceil(0.2 * coarse));
-  }, 60_000);
+  it('greens steadily: no surfel loses colour under steady rain', () => {
+    const w = wall(0.02);
+    let before: Float32Array | undefined;
+    const { surfels: s, graph, calm, spacing } = w;
+    runPatina({ count: s.count, positions: s.positions, normals: s.normals, areas: s.areas, spacing, graph, calmRain: calm }, wallOptions, ({ colour }) => {
+      if (before) for (let i = 0; i < s.count; i++) expect(colour[i]).toBeGreaterThanOrEqual(before[i] - 1e-6);
+      before = colour;
+    });
+  });
 });
