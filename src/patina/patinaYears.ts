@@ -59,7 +59,7 @@ export interface PatinaOptions {
 }
 
 export const defaultPatinaOptions: PatinaOptions = {
-  realHeightMetres: 2,
+  realHeightMetres: 1.8,
   rivuletWidthMetres: 0.005,
   competitionRadiusInWidths: 4,
   years: 30,
