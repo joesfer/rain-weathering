@@ -127,6 +127,11 @@ export interface FlowSurface extends FlowSurfaceInputs {
   /** The surfels water can move to from surfel i are `flowIndices[flowOffsets[i]]` to `flowIndices[flowOffsets[i + 1]]`. */
   readonly flowOffsets: Uint32Array;
   readonly flowIndices: Uint32Array;
+  /**
+   * 1 where a surfel has the opposite face of a thin part within the flow
+   * radius: it lies near a knife edge, the rim of a thin shell or a fin.
+   */
+  readonly thinPart: Uint8Array;
 }
 
 /**
@@ -136,6 +141,19 @@ export interface FlowSurface extends FlowSurfaceInputs {
  * part only round its edge.
  */
 export const THIN_PART_MIN_NORMAL_ANGLE_DEGREES = 120;
+
+/**
+ * Water on a surfel has run into an edge across its path when nothing lower
+ * on its own side lies within this many degrees of its downhill direction.
+ */
+export const FREE_EDGE_MIN_ANGLE_DEGREES = 60;
+
+/**
+ * Below this slope, in degrees, a surfel's downhill direction comes from its
+ * normal's noise more than from the surface, so it is never taken to have
+ * run into a free edge.
+ */
+export const FREE_EDGE_MIN_SLOPE_DEGREES = 5;
 
 export interface FlowGraph {
   readonly fate: Uint8Array;
@@ -163,18 +181,19 @@ export interface FlowGraph {
 /** Finds each surfel's flow neighbours, which never change for a mesh. */
 export function prepareFlowSurface(inputs: FlowSurfaceInputs): FlowSurface {
   const flow = inputs.neighbourRadius === undefined
-    ? { offsets: inputs.neighbourOffsets, indices: inputs.neighbourIndices }
+    ? { offsets: inputs.neighbourOffsets, indices: inputs.neighbourIndices, thinPart: new Uint8Array(inputs.count) }
     : flowNeighbours(inputs, inputs.neighbourRadius);
-  return { ...inputs, flowOffsets: flow.offsets, flowIndices: flow.indices };
+  return { ...inputs, flowOffsets: flow.offsets, flowIndices: flow.indices, thinPart: flow.thinPart };
 }
 
 /**
  * Every surfel within `radius` that water can reach along the surface,
  * whatever its normal, so water crosses creases and wraps round convex
  * edges. The one exclusion is the opposite face of a thin part, which lies
- * within the radius but behind the surface.
+ * within the radius but behind the surface; a surfel that has one is marked
+ * in `thinPart`.
  */
-function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: Uint32Array; indices: Uint32Array } {
+function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: Uint32Array; indices: Uint32Array; thinPart: Uint8Array } {
   const { count, positions: p, normals: n } = inputs;
   const grid = buildGrid(radius, p, count);
   const radiusSquared = radius * radius;
@@ -182,6 +201,7 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
   const offsets = new Uint32Array(count + 1);
   const indices: number[] = [];
   const found: number[] = [];
+  const thinPart = new Uint8Array(count);
   for (let i = 0; i < count; i++) {
     found.length = 0;
     grid.forEachNear(p[3 * i], p[3 * i + 1], p[3 * i + 2], (j) => {
@@ -194,7 +214,10 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
         // Each behind the other's surface: the two faces of a thin part.
         const behindI = cx * n[3 * i] + cy * n[3 * i + 1] + cz * n[3 * i + 2] < 0;
         const behindJ = cx * n[3 * j] + cy * n[3 * j + 1] + cz * n[3 * j + 2] > 0;
-        if (behindI && behindJ) return;
+        if (behindI && behindJ) {
+          thinPart[i] = 1;
+          return;
+        }
       }
       found.push(j);
     });
@@ -202,7 +225,7 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
     for (const j of found) indices.push(j);
     offsets[i + 1] = indices.length;
   }
-  return { offsets, indices: new Uint32Array(indices) };
+  return { offsets, indices: new Uint32Array(indices), thinPart };
 }
 
 /**
@@ -219,6 +242,14 @@ function flowNeighbours(inputs: FlowSurfaceInputs, radius: number): { offsets: U
  *   can't reach, because its face ends at an edge too sharp for water to
  *   wrap round. Water reaching the edge falls from it, onto whatever is
  *   below or off the mesh.
+ * - A free edge across the water's path: a surfel beside the opposite face
+ *   of a thin part, sloping at least `FREE_EDGE_MIN_SLOPE_DEGREES`, with
+ *   nothing lower across the edge and nothing lower on its own side within
+ *   `FREE_EDGE_MIN_ANGLE_DEGREES` of downhill. Its water has reached the lip
+ *   of a knife edge, a fin or a thin shell, and falls from where it arrives.
+ *   Otherwise the lower surfels along the lip, lower only by sampling
+ *   chance, would carry it sideways along the edge to wherever the edge
+ *   ends.
  *
  * Water leaves the mesh only where it drips off, so every depression is
  * filled up to the level at which it would spill on towards there
@@ -270,10 +301,13 @@ export function buildFlowGraph(surface: FlowSurface, options: FlowOptions = defa
 
   // 1. Drips.
   const drips = new Uint8Array(count);
+  const atFreeEdge = new Uint8Array(count);
+  for (let i = 0; i < count; i++) if (surface.thinPart[i] && endsAtFreeEdge(i, surface)) atFreeEdge[i] = 1;
   for (let i = 0; i < count; i++) {
     const ny = n[3 * i + 1];
     if (-ny > minDripDepth) drips[i] = 1;
     else if (ny <= 0 && !hasLowerNeighbour(i, neighbourOffsets, neighbourIndices, p) && !hasLowerNeighbour(i, flowOffsets, flowIndices, p)) drips[i] = 1;
+    else if (atFreeEdge[i] && lowerNeighboursAll(i, neighbourOffsets, neighbourIndices, p, atFreeEdge)) drips[i] = 1;
     if (drips[i] && dripLanding[i] !== NO_LANDING && !(y(dripLanding[i]) < y(i))) {
       throw new Error(`Surfel ${i} drips onto surfel ${dripLanding[i]}, which is not below it; rerun the precompute.`);
     }
@@ -657,6 +691,50 @@ function levelPotential(
   }
   for (let a = 0; a < m; a++) potential[unknowns[a]] = x[a];
   return potential;
+}
+
+const FREE_EDGE_MIN_ANGLE = (FREE_EDGE_MIN_ANGLE_DEGREES * Math.PI) / 180;
+const FREE_EDGE_MIN_SINE = Math.sin((FREE_EDGE_MIN_SLOPE_DEGREES * Math.PI) / 180);
+
+/**
+ * Whether water on surfel i has run into an edge across its path that it
+ * can't cross: the surfel slopes at least `FREE_EDGE_MIN_SLOPE_DEGREES`,
+ * every strictly lower neighbour on its own side, if any, lies more than
+ * `FREE_EDGE_MIN_ANGLE_DEGREES` from its downhill direction, and no flow
+ * neighbour on another side is lower.
+ */
+function endsAtFreeEdge(i: number, surface: FlowSurface): boolean {
+  const { positions: p, normals: n, neighbourOffsets, neighbourIndices, flowOffsets, flowIndices } = surface;
+  const nx = n[3 * i], ny = n[3 * i + 1], nz = n[3 * i + 2];
+  // Downhill: -y with its component along the normal removed; its length is
+  // the sine of the slope.
+  let gx = nx * ny, gy = ny * ny - 1, gz = nz * ny;
+  const length = Math.hypot(gx, gy, gz);
+  if (length < FREE_EDGE_MIN_SINE) return false;
+  gx /= length; gy /= length; gz /= length;
+  // Across the slope, in the tangent plane.
+  const ax = ny * gz - nz * gy, ay = nz * gx - nx * gz, az = nx * gy - ny * gx;
+  const y = p[3 * i + 1];
+  for (let k = neighbourOffsets[i]; k < neighbourOffsets[i + 1]; k++) {
+    const j = neighbourIndices[k];
+    if (!(p[3 * j + 1] < y)) continue;
+    const cx = p[3 * j] - p[3 * i], cy = p[3 * j + 1] - y, cz = p[3 * j + 2] - p[3 * i + 2];
+    if (Math.abs(Math.atan2(cx * ax + cy * ay + cz * az, cx * gx + cy * gy + cz * gz)) <= FREE_EDGE_MIN_ANGLE) return false;
+  }
+  for (let k = flowOffsets[i]; k < flowOffsets[i + 1]; k++) {
+    const j = flowIndices[k];
+    if (p[3 * j + 1] < y && !normalsAgree(n, i, n, j)) return false;
+  }
+  return true;
+}
+
+/** Whether every strictly lower neighbour of surfel i in one adjacency list is marked. */
+function lowerNeighboursAll(i: number, adjacencyOffsets: Uint32Array, adjacency: Uint32Array, p: Float32Array, marked: Uint8Array): boolean {
+  for (let k = adjacencyOffsets[i]; k < adjacencyOffsets[i + 1]; k++) {
+    const j = adjacency[k];
+    if (p[3 * j + 1] < p[3 * i + 1] && !marked[j]) return false;
+  }
+  return true;
 }
 
 /** Whether surfel i has a strictly lower neighbour in one adjacency list. */
