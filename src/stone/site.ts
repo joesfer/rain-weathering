@@ -77,6 +77,8 @@ export interface Site {
   readonly hollow: Float32Array;
   /** Share of the time the surfel is damp, 0 to 1. */
   readonly damp: Float32Array;
+  /** Height of a surfel, in model units. */
+  height(i: number): number;
   /** Distance between two surfels, in mm. */
   millimetres(i: number, j: number): number;
   /** Smooth noise from -1 to 1 at a surfel, with bumps `size` metres wide. */
@@ -136,6 +138,7 @@ export function surveySite(inputs: StoneInputs, realHeightMetres: number, shade:
 
   return {
     count, mats: shade.mats, scale, areas, squareMetres: area / scale ** 2, near, wide, light, landed, supply, facingUp, hollow, damp,
+    height: (i) => p[3 * i + 1],
     millimetres: (i, j) => (1000 * Math.hypot(p[3 * j] - p[3 * i], p[3 * j + 1] - p[3 * i + 1], p[3 * j + 2] - p[3 * i + 2])) / scale,
     noise(i, size, seed) {
       const s = 1 / (size * scale);

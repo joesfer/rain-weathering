@@ -11,6 +11,9 @@ import { TimeQueue } from './timeQueue.ts';
  * - Mats, where the stone stays damp. They start anywhere, creep several
  *   millimetres a year and grow together, as on the shaded Otagi statues.
  *
+ * Mats hang on below good stone, so they drape from the head and shoulders of a
+ * statue with a ragged lower edge, as on small stone statues in Japan.
+ *
  * Both are one layer with one thickness, and their speeds add up, so cushions
  * turn into mats as the stone gets damper. Clumps come loose, more often on
  * steep stone, and leave clean stone for the moss to creep back over.
@@ -38,28 +41,48 @@ const CUSHION_CREEP = 0.9;
 /** Fastest thickening, in mm per year, and the greatest thickness, in mm. A cushion thickens faster than its edge moves, so it is a steep dome. */
 const MAT_THICKENING = 3.2;
 const CUSHION_THICKENING = 1.1;
-export const THICKEST = 26;
-const THICKEST_CUSHION = 14;
+/** Mats are thin enough for the carving to show through, by eye on an 80 cm statue. Only the cushions of open places stand higher. */
+const THICKEST_MAT = 4;
+export const THICKEST = 14;
 const FIRST_THICKNESS = 1.2;
 /** Moss does not take where stone suits both ways of growing less than this. */
 const POOREST = 0.12;
 /** Chances for a clump to come loose, per m² of moss per year; about a third succeed on level stone, all on upright stone. */
-const LOOSENINGS = 40;
+const LOOSENINGS = 14;
 
 /** How well moss does on every surfel, 0 to 1, as mats and as cushions. */
 export function mossSuits(site: Site): { mat: Float32Array; cushion: Float32Array } {
   const mat = new Float32Array(site.count), cushion = new Float32Array(site.count);
   for (let i = 0; i < site.count; i++) {
     const up = site.facingUp[i];
-    const damp = site.damp[i] + 0.17 * site.noise(i, 0.07, 31) + 0.12 * site.noise(i, 0.02, 32) + 0.1 * site.noise(i, 0.012, 33);
+    const damp = site.damp[i] + 0.10 * site.noise(i, 0.05, 31) + 0.05 * site.noise(i, 0.02, 32);
     // Litter and spores settle on stone that faces up, and in hollows unless they face down.
     const holds = clamp(smoothstep(-0.1, 0.65, up) + 0.3 * clamp(site.hollow[i] / 3, 0, 1) * smoothstep(-0.35, 0.1, up), 0, 1);
     const rained = 0.15 + 0.85 * smoothstep(0.02, 0.35, site.landed[i]);
     const place = smoothstep(0.02, 0.2, site.light[i]) * holds * rained;
-    mat[i] = site.mats ? smoothstep(0.52, 0.75, damp) * place : 0;
+    mat[i] = site.mats ? smoothstep(0.52, 0.68, damp) * place : 0;
     cushion[i] = smoothstep(0.15, 0.45, damp) * place;
   }
+  if (site.mats) drape(site, mat);
   return { mat, cushion };
+}
+
+/** How far moss hangs down below good stone before it gives out, in mm. By eye. */
+const DRAPES_MM = 30;
+
+/** Lets mats hang down from good stone. From the top down, so each surfel passes on what it got from above. */
+function drape(site: Site, mat: Float32Array): void {
+  const reach = mat.map((_, i) => {
+    const ragged = clamp(0.55 + 0.9 * site.noise(i, 0.045, 81) + 0.5 * site.noise(i, 0.015, 82), 0.12, 2);
+    return 2 + DRAPES_MM * ragged * smoothstep(-0.55, 0, site.facingUp[i]);
+  });
+  const downwards = Array.from(mat.keys()).sort((a, b) => site.height(b) - site.height(a));
+  for (const i of downwards) {
+    for (let k = site.near.offsets[i]; k < site.near.offsets[i + 1]; k++) {
+      const j = site.near.indices[k];
+      if (site.height(j) < site.height(i)) mat[j] = Math.max(mat[j], mat[i] * Math.exp(-site.millimetres(i, j) / reach[j]));
+    }
+  }
 }
 
 /** How well a surfel catches the first shoots, 0 to 1: grit and water gather where the stone around stands higher. */
@@ -74,9 +97,10 @@ export function growMoss(site: Site, years: number, randomSurfel: () => number, 
   const thickness = new Float32Array(count);
   const cleared = new Float32Array(count).fill(-Infinity);
   const most = new Float32Array(count);
+  const thickest = site.mats ? THICKEST_MAT : THICKEST;
   for (let i = 0; i < count; i++) {
     const uneven = 0.65 + 0.35 * site.noise(i, 0.05, 11) + 0.25 * site.noise(i, 0.018, 12);
-    most[i] = clamp(Math.max(THICKEST * mat[i] * uneven, THICKEST_CUSHION * cushion[i]) + 1, 1, THICKEST);
+    most[i] = clamp(thickest * Math.max(mat[i] * uneven, cushion[i]) + 1, 1, thickest);
   }
 
   const queue = new TimeQueue<number>();
@@ -99,7 +123,7 @@ export function growMoss(site: Site, years: number, randomSurfel: () => number, 
       }
       for (let k = 0; k < LOOSENINGS * site.squareMetres; k++) {
         const i = randomSurfel();
-        if (thickness[i] > 5 && random() < 1 - 0.65 * clamp(site.facingUp[i], 0, 1)) loosen(i, year);
+        if (thickness[i] > 2.5 && random() < 1 - 0.65 * clamp(site.facingUp[i], 0, 1)) loosen(i, year);
       }
     }
     while (queue.next <= year) {

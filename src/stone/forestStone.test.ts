@@ -7,7 +7,7 @@ import { sampleSurfels } from '../surfels/sampling.ts';
 import { defaultStoneOptions, LOOK_COMPONENTS, stoneLook, weatherStone, type ForestStone, type StoneOptions } from './forestStone.ts';
 import { growLichen, lichenKinds } from './lichen.ts';
 import { createRandom } from '../random.ts';
-import { growMoss, THICKEST } from './moss.ts';
+import { growMoss, mossSuits, THICKEST } from './moss.ts';
 import { shades, type Site, type StoneInputs } from './site.ts';
 
 /** A ball, open to the sky: rain and light depend only on how far each surfel faces up. */
@@ -119,7 +119,7 @@ function flatSheet(side: number, damp: number, hollow: (column: number) => numbe
   const lists = { offsets, indices: Uint32Array.from(indices) };
   return {
     count, mats: true, scale: 1, areas: fill(1), squareMetres: 1e-9, near: lists, wide: lists, light: fill(1), landed: new Float64Array(count).fill(1),
-    supply: fill(1), facingUp: fill(1), hollow: fill(0).map((_, i) => hollow(i % side)), damp: fill(damp), millimetres, noise: () => 0,
+    supply: fill(1), facingUp: fill(1), hollow: fill(0).map((_, i) => hollow(i % side)), damp: fill(damp), height: () => 0, millimetres, noise: () => 0,
   };
 }
 
@@ -156,6 +156,21 @@ describe('moss', () => {
     expect(grooves).toBeGreaterThan(0.05);
     // Cushions wider than the groove spill onto the flat stone beside it.
     expect(flat).toBeLessThan(grooves / 3);
+  });
+
+  it('hangs down below good stone, and does not climb above it', () => {
+    // An upright sheet, 200 mm high, where only the rows from 80 to 120 mm down suit moss by themselves.
+    const row = (i: number) => Math.floor(i / 101);
+    const sheet = flatSheet(101, 0.75);
+    const good = (i: number) => row(i) >= 40 && row(i) < 60;
+    const site = { ...sheet, height: (i: number) => -row(i), facingUp: sheet.facingUp.map((_, i) => (good(i) ? 1 : -0.1)) };
+    const { mat } = mossSuits(site);
+    const at = (r: number) => mat[r * 101 + 50];
+    expect(at(50)).toBeGreaterThan(0.9);
+    expect(at(39)).toBe(0);
+    expect(at(62)).toBeGreaterThan(0.5);
+    expect(at(62)).toBeGreaterThan(at(70));
+    expect(at(100)).toBeLessThan(0.05);
   });
 
   it('spreads over the flat stone where it stays damp', () => {

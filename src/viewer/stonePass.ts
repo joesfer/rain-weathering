@@ -16,7 +16,7 @@ import { transferToVertices } from './vertexTransfer.ts';
  *   changes the outline and hides what is behind it. Each pixel keeps the
  *   position it had on the bare mesh, and looks the surfels up there: the
  *   G-buffer can't be used, since a position rebuilt from its depth would
- *   lie up to 26 mm off the surfels.
+ *   lie up to 14 mm off the surfels.
  * - The surfels are about 5 mm apart, so they only say how much of each thing
  *   there is. Noise from 110 mm down to 0.9 mm decides which pixels have it:
  *   a pixel is covered where the noise is below the surfels' level. Noise
@@ -94,12 +94,13 @@ struct Varyings {
   @invariant @builtin(position) position: vec4f,
   @location(0) bare: vec3f,
   @location(1) normal: vec3f,
+  @location(2) moved: vec3f,
 }
 
 @vertex fn vertexMain(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) moss: f32) -> Varyings {
   let raised = cushion(moss, noise(position / stone.unitsPerMetre / 0.012));
   let moved = position + normal * (0.001 * stone.unitsPerMetre * raised);
-  return Varyings(frame.viewProjection * vec4f(moved, 1.0), position, normal);
+  return Varyings(frame.viewProjection * vec4f(moved, 1.0), position, normal, moved);
 }
 
 struct Sample {
@@ -155,11 +156,19 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let n2 = noise(p / 0.0017) * (1.0 - smoothstep(0.0006, 0.0017, pixel));
   let n1 = noise(p / 0.0009) * (1.0 - smoothstep(0.0003, 0.0009, pixel));
 
-  let covered = smoothstep(1.2, 4.2, v.moss + (2.2 * n4 + 2.0 * n2 + 1.6 * n7) * smoothstep(0.3, 2.0, v.moss));
+  // Shoots, longer up and down than across. This noise is taken on the raised
+  // surface: on the bare stone it would stretch down the sides of the moss.
+  let m = in.moved / stone.unitsPerMetre;
+  let fall = vec3f(1.0, 0.55, 1.0);
+  let warp = 0.35 * vec3f(noise(m / 0.006), 0.0, noise(m / 0.006 + 9.0));
+  let shoot3 = noise((m * fall) / 0.0034 + warp) * (1.0 - smoothstep(0.0012, 0.0034, pixel));
+  let shoot2 = noise((m * fall) / 0.0016 + 2.0 * warp + 4.0) * (1.0 - smoothstep(0.0006, 0.0016, pixel));
+  let shoot1 = noise((m * fall) / 0.0009 + 3.0 * warp + 8.0) * (1.0 - smoothstep(0.0003, 0.0009, pixel));
+  let covered = smoothstep(1.0, 2.2, v.moss + (1.3 * shoot3 + 1.2 * shoot2 + 0.8 * n7) * smoothstep(0.3, 2.0, v.moss));
   let pit = max(0.0, -(n4 + 0.7 * n2 + 0.3 * n1));
 
   // Heights in mm: moss with its tufts, or stone with its pits.
-  let tufts = 0.10 * v.moss * n4 + 1.1 * n4 + 0.9 * n2 + 0.5 * n1;
+  let tufts = 0.5 * n7 + 0.8 * shoot3 + 0.8 * shoot2 + 0.5 * shoot1;
   let rough = 0.30 * n2 + 0.22 * n1;
   let height = cushion(v.moss, n12) + covered * tufts + (1.0 - covered) * (rough - min(v.grit, 2.5) * (0.9 * pit + 0.12 * (1.0 - n12)));
   let across = dpdx(in.bare);
@@ -204,9 +213,9 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let lichen = mix(mix(vec3f(0.58, 0.61, 0.54), vec3f(0.72, 0.73, 0.70), v.pale), vec3f(0.66, 0.61, 0.49), v.warm);
   colour = mix(colour, lichen * (1.0 + 0.10 * n2 + 0.08 * n1 + 0.05 * n4), 0.88 * crust);
   // Moss, brighter where it is thick, with dry brown parts.
-  let green = mix(vec3f(0.24, 0.26, 0.10), vec3f(0.41, 0.415, 0.17), clamp(v.moss / 18.0, 0.0, 1.0));
+  let green = mix(vec3f(0.24, 0.26, 0.10), vec3f(0.41, 0.415, 0.17), clamp(v.moss / 3.2, 0.0, 1.0));
   let dry = 0.55 * smoothstep(0.25, 1.0, n30 + 0.6 * n7 + 0.5 * n4);
-  colour = mix(colour, mix(green, vec3f(0.38, 0.30, 0.15), dry) * (1.0 + 0.20 * n4 + 0.26 * n2 + 0.30 * n1), covered);
+  colour = mix(colour, mix(green, vec3f(0.38, 0.30, 0.15), dry) * (1.0 + 0.24 * shoot3 + 0.34 * shoot2 + 0.34 * shoot1), covered);
 
   // An overcast sky, dimmed by the share of it each point sees, and a weak light that follows the camera.
   let sky = (0.38 + 0.62 * pow(clamp(1.5 * v.light, 0.0, 1.0), 0.7)) * (0.73 + 0.25 * bumped.y);
