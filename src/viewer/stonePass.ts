@@ -159,7 +159,8 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
 
   // Heights in mm: moss with its tufts, or stone with its pits.
   let tufts = 0.10 * v.moss * n4 + 1.1 * n4 + 0.9 * n2 + 0.5 * n1;
-  let height = cushion(v.moss, n12) + covered * tufts - (1.0 - covered) * min(v.grit, 2.5) * (0.9 * pit + 0.12 * (1.0 - n12));
+  let rough = 0.30 * n2 + 0.22 * n1;
+  let height = cushion(v.moss, n12) + covered * tufts + (1.0 - covered) * (rough - min(v.grit, 2.5) * (0.9 * pit + 0.12 * (1.0 - n12)));
   let across = dpdx(in.bare);
   let down = dpdy(in.bare);
   let r1 = cross(down, n);
@@ -170,15 +171,22 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let tilt = 0.75 * slope;
   let bumped = normalize(n - tilt * min(1.0, 1.6 / max(length(tilt), 1e-6)));
 
-  // Stone, paler or darker in broad patches, with dark pits.
-  var colour = vec3f(0.63, 0.585, 0.48) * (1.0 + 0.07 * n110 + 0.05 * n30) * (1.0 + 0.10 * n2 + 0.09 * n1 + 0.05 * n4 - 0.20 * min(v.grit, 2.0) * pit);
+  // Grey stone made of pale and dark grains 1 to 2 mm wide, purple-brown in
+  // broad patches. The grains show through the film.
+  // Two noises at an angle to each other, so that their lattices don't show.
+  let turned = vec3f(0.36 * p.x + 0.48 * p.y - 0.80 * p.z, 0.60 * p.y - 0.80 * p.x, 0.48 * p.x + 0.64 * p.y + 0.60 * p.z);
+  let g13 = noise(turned / 0.0013 + 17.0) * (1.0 - smoothstep(0.0005, 0.0013, pixel));
+  let speck = 0.7 * n1 + 0.8 * g13 + 0.3 * n2;
+  let grain = 1.0 + 0.26 * smoothstep(0.0, 0.7, speck) - 0.26 * smoothstep(0.0, 0.7, -speck);
+  let bare = mix(vec3f(0.62, 0.595, 0.555), vec3f(0.50, 0.455, 0.44), smoothstep(-0.5, 0.6, n110 + 0.5 * n30));
+  var colour = bare * grain * (1.0 - 0.20 * min(v.grit, 2.0) * pit);
   // Film of algae and dirt, darker where rain lands.
   let mottle = 0.45 * n110 + 0.6 * n30 + 0.55 * n7 + 0.45 * n4 + 0.35 * n2;
   let rained = smoothstep(0.05, 0.5, v.landed + 0.18 * n30);
-  let film = mix(vec3f(0.37, 0.335, 0.23), vec3f(0.235, 0.215, 0.19), rained) * (1.0 + 0.16 * n2 + 0.12 * n1);
+  let film = mix(vec3f(0.39, 0.355, 0.28), vec3f(0.275, 0.245, 0.235), rained) * grain;
   colour = mix(colour, film, smoothstep(-0.35, 0.45, mottle + 2.3 * (v.film - 0.36)) * (0.70 + 0.16 * rained));
   // Green algae where it stays wettest.
-  colour = mix(colour, vec3f(0.33, 0.35, 0.16) * (1.0 + 0.15 * n2), 0.55 * smoothstep(0.47, 0.72, v.damp + 0.10 * n30 + 0.07 * n7));
+  colour = mix(colour, vec3f(0.33, 0.35, 0.18) * grain, 0.55 * smoothstep(0.47, 0.72, v.damp + 0.10 * n30 + 0.07 * n7));
   // Orange algae.
   let orange = smoothstep(0.6, 1.35, v.orange + 0.62 * n30 + 0.5 * n7 + 0.45 * n4 + 0.3 * n2) * smoothstep(0.1, 0.4, v.film);
   colour = mix(colour, vec3f(0.50, 0.33, 0.14) * (1.0 + 0.18 * n2 + 0.12 * n1), 0.75 * orange);
@@ -186,7 +194,7 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let dirt = 0.55 * smoothstep(1.2, 4.5, v.hollow + 0.6 * n12) + 0.45 * smoothstep(0.35, 1.1, pit) * smoothstep(0.15, 0.9, v.grit);
   colour = mix(colour, vec3f(0.15, 0.125, 0.09), min(dirt, 0.8));
   // Clean stone where moss came loose.
-  colour = mix(colour, vec3f(0.70, 0.655, 0.52) * (1.0 + 0.10 * n2 + 0.09 * n1), 0.8 * v.clean * (1.0 - smoothstep(0.7, 1.2, n4 + n2)));
+  colour = mix(colour, vec3f(0.69, 0.665, 0.61) * grain, 0.8 * v.clean * (1.0 - smoothstep(0.7, 1.2, n4 + n2)));
   // Lichen: ragged edges, and holes in the crust.
   let crust = smoothstep(0.0, 5.0, v.lichenAge + 3.2 * n4 + 3.0 * n2 + 2.0 * n7) * (1.0 - 0.85 * smoothstep(0.1, 0.6, 0.7 * n4 + 0.8 * n2 + 0.6 * n7));
   let lichen = mix(mix(vec3f(0.58, 0.61, 0.54), vec3f(0.72, 0.73, 0.70), v.pale), vec3f(0.66, 0.61, 0.49), v.warm);

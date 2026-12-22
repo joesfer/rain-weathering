@@ -177,7 +177,7 @@ With `stone=<years>` in the URL, the page shows the model as stone left standing
 - **The stone weathers** (`forestStone.ts`): it loses grains, and a film of algae and dirt turns it grey-brown, green where it stays wettest and orange in shade beside moss.
 - **Moss raises the surface** (`viewer/stonePass.ts`). The mesh is drawn with its vertices pushed out by the moss. Noise finer than the surfels breaks up the edges and tilts the normals.
 
-Lichen speeds follow measured crusts. The amounts, the dampness limits, the wearing of the stone and the colours are set by eye against photos of the figures. The size and number of the cushions follow photos of a brick garden wall in England, about 20 years old.
+Lichen speeds follow measured crusts. The amounts, the dampness limits, the wearing of the stone and the colours are set by eye against photos of the figures. The stone's grain, 1 to 2 mm, is matched to a close-up of a figure with a coin on its shoulder, with the model set to 80 cm (`&height=0.8`). The size and number of the cushions follow photos of a brick garden wall in England, about 20 years old.
 
 | Parameter | Meaning | Default |
 |---|---|---|
