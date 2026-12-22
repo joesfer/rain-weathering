@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** The colour behind the model, in display values. */
+export const BACKGROUND = [0.082, 0.090, 0.102] as const;
+
 /**
  * Per-frame uniforms shared by every pass: the camera's matrices, the light
  * and the viewport.
@@ -21,7 +24,7 @@ struct Frame {
   _pad1: vec2f,
 }
 
-const BACKGROUND = vec3f(0.082, 0.090, 0.102);
+const BACKGROUND = vec3f(${BACKGROUND.join(', ')});
 const SURFACE_GREY = vec3f(0.42, 0.435, 0.46);
 
 // Lambert plus ambient, about a light that follows the camera.

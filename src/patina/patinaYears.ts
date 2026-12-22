@@ -198,7 +198,7 @@ export function runPatina(inputs: PatinaInputs, options: PatinaOptions = default
 }
 
 /** Rain landing on each surfel per unit area: calm rain, and wind-driven rain averaged over its directions. */
-function meanRain({ count, calmRain, windRain, directions = 0 }: PatinaInputs, windShare: number): Float64Array {
+export function meanRain({ count, calmRain, windRain, directions = 0 }: PatinaInputs, windShare: number): Float64Array {
   const landed = Float64Array.from(calmRain);
   if (windRain === undefined || directions === 0) return landed;
   for (let i = 0; i < count; i++) {

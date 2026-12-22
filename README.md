@@ -167,6 +167,26 @@ Oxide and green rates are set from measured century-old roofs. The soot rate, th
 
 Tracks need surfels at most half a rivulet width apart. The cached dragon and teapot are coarser than that at a height of 1.8 m, so their tracks look speckled.
 
+## Forest stone
+
+With `stone=<years>` in the URL, the page shows the model as stone left standing in a damp forest, with moss, lichen and weathered stone between them (`src/stone/`). The reference is the stone figures at Otagi Nenbutsu-ji in Kyoto, carved from 1981 over about ten years.
+
+- **Dampness drives everything** (`site.ts`): the share of the time each surfel is wet, from the water it keeps after a shower and how fast it dries, plus humid air and water rising from the ground. Stone soaks water sideways, so this uses the flow graph's average water, not the rivulets.
+- **Lichen spreads as discs** (`lichen.ts`), each from a random start at its own speed, and the first to arrive keeps the ground. It is solved once, as a shortest path in years (Dijkstra 1959).
+- **Moss creeps and thickens** (`moss.ts`) where stone is damp, lit and faces up, to at most 26 mm. Clumps come loose and leave clean stone.
+- **The stone weathers** (`forestStone.ts`): it loses grains, and a film of algae and dirt turns it grey-brown, green where it stays wettest and orange in shade beside moss.
+- **Moss raises the surface** (`viewer/stonePass.ts`). The mesh is drawn with its vertices pushed out by the moss. Noise finer than the surfels breaks up the edges and tilts the normals.
+
+Lichen speeds follow measured crusts. The amounts, the dampness limits, the wearing of the stone and the colours are set by eye against photos of the figures.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `shade` | `half` for half shade, or `damp` for damp shade: slower drying, more moss | `half` |
+| `height` | real height of the model, in metres | 1.8 |
+| `seed` | picks different colonies | 1 |
+
+The other display modes show the thickness of the moss in place of the stone. Texture is looked up on the bare mesh, so it stretches down the sides of thick moss.
+
 ## The page
 
 `index.html` with `src/viewer/main.ts` shows any per-surfel quantity as a continuous field over the original mesh, at screen resolution, drawn with WebGPU (raw WGSL; three.js supplies only the camera maths and orbit controls). The simulation's resolution is the surfel spacing; the display adds no second limit from the mesh's tessellation.
@@ -212,7 +232,7 @@ Evaluating the field in the mesh's own fragment shader would repeat the lookup f
 
 One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
 
-URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Patina](#patina)).
+URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Patina](#patina)). `stone=40` shows 40 years as stone in a forest (see [Forest stone](#forest-stone)).
 
 ## Rays
 
