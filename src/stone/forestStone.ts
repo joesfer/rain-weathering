@@ -1,4 +1,5 @@
 import { createRandom } from '../random.ts';
+import { grainsPerYear } from './cracks.ts';
 import { growLichen, lichenKinds } from './lichen.ts';
 import { growMoss } from './moss.ts';
 import { averageOver, shades, smoothstep, surveySite, type Shade, type Site, type StoneInputs } from './site.ts';
@@ -13,7 +14,8 @@ import { averageOver, shades, smoothstep, surveySite, type Shade, type Site, typ
  * (dampness limits, amounts, colours) is set by eye against those photos.
  *
  * Weathering, from the stone outwards:
- * - Grit: damp stone loses grains, so its surface pits.
+ * - Grit: damp stone loses grains, so its surface pits, and cracks where it
+ *   has lost most. Dirt fills the cracks, and moss can start in them.
  * - Film: algae and dirt turn pale stone grey-brown in blotches, darker where
  *   rain lands, green where it stays wettest. It has to start again where a
  *   clump of moss came loose, which leaves a clean pale patch for a while.
@@ -52,8 +54,6 @@ export interface ForestStone {
 /** Stands for no lichen; below 0, so that crusts fade out smoothly between surfels. */
 export const NO_LICHEN = -6;
 
-/** Grains lost from stone that is always damp, in mm per year. A guess. */
-const GRIT_PER_YEAR = 0.03;
 /** Share of the way to its final level that the film goes each year. */
 const FILM_PER_YEAR = 0.12;
 /** Years over which clean stone turns back. */
@@ -80,7 +80,7 @@ export function weatherStone(inputs: StoneInputs, options: StoneOptions = defaul
     lichenAge[i] = Math.max(NO_LICHEN, Math.min(years - lichen.arrival[i], sinceCleared - LICHEN_RETURNS));
     const settled = smoothstep(0.22, 0.7, site.damp[i]) * smoothstep(0.01, 0.1, site.light[i]);
     film[i] = settled * (1 - Math.exp(-FILM_PER_YEAR * (1 + 0.6 * site.noise(i, 0.06, 21)) * Math.min(years, sinceCleared)));
-    grit[i] = GRIT_PER_YEAR * years * site.damp[i] * (0.35 + 0.65 * smoothstep(0, 8, site.supply[i])) * (1 + 0.5 * site.noise(i, 0.08, 70));
+    grit[i] = years * grainsPerYear(site, i);
     clean[i] = Math.exp(-((sinceCleared / CLEAN_YEARS) ** 2));
   }
   return { site, moss, lichenAge, lichenKind: lichen.kind, film, grit, clean, mossNearby: averageOver(moss, site.areas, site.wide) };

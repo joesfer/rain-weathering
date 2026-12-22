@@ -1,3 +1,4 @@
+import { CRACKS_FROM, CRACKS_TO } from '../stone/cracks.ts';
 import { LOOK_COMPONENTS } from '../stone/forestStone.ts';
 import { SAME_SIDE_MIN_DOT } from '../surfels/surfels.ts';
 import { COLOUR_MAPPING_WGSL } from './colourMappingShader.ts';
@@ -155,11 +156,22 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let n1 = noise(p / 0.0009) * (1.0 - smoothstep(0.0003, 0.0009, pixel));
 
   let covered = smoothstep(1.2, 4.2, v.moss + (2.2 * n4 + 2.0 * n2 + 1.6 * n7) * smoothstep(0.3, 2.0, v.moss));
+  // Cracks: the lines where a noise passes through zero, about 1 mm wide and
+  // 10 mm apart, and longer up and down than across. Dividing by the noise's
+  // slope across the screen gives the distance to the line, so the width is
+  // even; another noise narrows it to nothing in places, which breaks up closed
+  // loops. Lines thinner than a pixel are drawn a pixel wide and fainter.
+  let split = noise(p / vec3f(0.010, 0.024, 0.010) + 11.0 + 0.25 * vec3f(n7, n12, 0.5 * n4));
+  let away = abs(split) * pixel / max(length(vec2f(dpdx(split), dpdy(split))), 1e-6);
+  let cracks = smoothstep(${CRACKS_FROM}, ${CRACKS_TO}, v.grit * (1.0 + 0.9 * n110 + 0.5 * n30));
+  let width = 0.0018 * cracks * smoothstep(-0.3, 0.6, n12 + 0.6 * n30);
+  let crack = (1.0 - smoothstep(0.2, 1.0, away / max(0.5 * width, pixel))) * smoothstep(0.0, 0.3, cracks) * min(1.0, width / pixel);
+
   let pit = max(0.0, -(n4 + 0.7 * n2 + 0.3 * n1));
 
   // Heights in mm: moss with its tufts, or stone with its pits.
   let tufts = 0.10 * v.moss * n4 + 1.1 * n4 + 0.9 * n2 + 0.5 * n1;
-  let height = cushion(v.moss, n12) + covered * tufts - (1.0 - covered) * min(v.grit, 2.5) * (0.9 * pit + 0.12 * (1.0 - n12));
+  let height = cushion(v.moss, n12) + covered * tufts - (1.0 - covered) * min(v.grit, 2.5) * (0.9 * pit + 0.12 * (1.0 - n12)) - (1.0 - covered) * 1.2 * crack;
   let across = dpdx(in.bare);
   let down = dpdy(in.bare);
   let r1 = cross(down, n);
@@ -182,9 +194,10 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   // Orange algae.
   let orange = smoothstep(0.6, 1.35, v.orange + 0.62 * n30 + 0.5 * n7 + 0.45 * n4 + 0.3 * n2) * smoothstep(0.1, 0.4, v.film);
   colour = mix(colour, vec3f(0.50, 0.33, 0.14) * (1.0 + 0.18 * n2 + 0.12 * n1), 0.75 * orange);
-  // Dirt in the hollows and the pits.
+  // Dirt in the hollows, the pits and the cracks.
   let dirt = 0.55 * smoothstep(1.2, 4.5, v.hollow + 0.6 * n12) + 0.45 * smoothstep(0.35, 1.1, pit) * smoothstep(0.15, 0.9, v.grit);
   colour = mix(colour, vec3f(0.15, 0.125, 0.09), min(dirt, 0.8));
+  colour = mix(colour, vec3f(0.14, 0.115, 0.08), 0.75 * crack);
   // Clean stone where moss came loose.
   colour = mix(colour, vec3f(0.70, 0.655, 0.52) * (1.0 + 0.10 * n2 + 0.09 * n1), 0.8 * v.clean * (1.0 - smoothstep(0.7, 1.2, n4 + n2)));
   // Lichen: ragged edges, and holes in the crust.
