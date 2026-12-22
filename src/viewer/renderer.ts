@@ -4,6 +4,7 @@ import { FieldPass } from './fieldPass.ts';
 import { FrameUniforms } from './frameUniforms.ts';
 import { GBuffer, GBufferPass, type MeshBuffers } from './gbufferPass.ts';
 import type { GpuContext } from './gpuContext.ts';
+import { StonePass, type StoneSurface } from './stonePass.ts';
 import { SurfelBuffers } from './surfelBuffers.ts';
 import { SurfelDiscs } from './surfelDiscs.ts';
 
@@ -30,6 +31,7 @@ export interface RendererInputs {
  * Composes each display mode from the passes:
  *
  * - Field: G-buffer, then the field over every pixel.
+ * - Field, while a forest stone is shown: the stone pass alone.
  * - Surfels: G-buffer, the mesh in plain grey, then the surfel discs.
  * - Debug points: as Surfels, with fixed-size dots.
  * - Debug vertex transfer: the mesh with CPU-evaluated vertex colours.
@@ -45,6 +47,9 @@ export class Renderer {
   private readonly gbufferPass: GBufferPass;
   private readonly fieldPass: FieldPass;
   private readonly discs: SurfelDiscs;
+  private readonly stonePass: StonePass;
+  /** The forest stone to draw in Field mode instead of a quantity. */
+  stone?: StoneSurface;
   private gbufferStale = true;
 
   constructor(gpu: GpuContext, inputs: RendererInputs) {
@@ -56,6 +61,7 @@ export class Renderer {
     this.fieldPass = new FieldPass(device, format, this.frame, this.surfels);
     this.discs = new SurfelDiscs(device, format, this.frame, this.surfels, inputs.spacing);
     this.vertexTransfer = new VertexTransferView(device, format, this.frame, inputs.mesh, inputs.vertexPositions, inputs.vertexNormals);
+    this.stonePass = new StonePass(device, format, this.frame, this.surfels, inputs.mesh, inputs.vertexPositions, inputs.vertexNormals);
     if (inputs.hasFlow) {
       this.flowLines = new FlowLines(device, format, this.frame, inputs.surfelPositions, inputs.surfelNormals, inputs.spacing);
     }
@@ -78,6 +84,12 @@ export class Renderer {
 
     if (mode === 'debug' && debugView === 'vertexTransfer') {
       this.vertexTransfer.encode(encoder, this.gbuffer, view);
+      this.gbufferStale = true;
+      return;
+    }
+    if (mode === 'field' && this.stone) {
+      this.stonePass.show(this.stone);
+      this.stonePass.encode(encoder, this.gbuffer, view);
       this.gbufferStale = true;
       return;
     }

@@ -7,7 +7,8 @@
  * shown), `mode` (`field`, `surfels` or `debug`), `debug` (`points`,
  * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
  * spacings), `view` (`front`, `side` or `threeQuarter`) and `routing`
- * (`downhill`, `adaptive`, `multiple` or `single`).
+ * (`downhill`, `adaptive`, `multiple` or `single`). `patina` and `stone` are
+ * described where they are read below.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -17,6 +18,8 @@ import type { RoutingMode } from '../flow/flowGraph.ts';
 import { loadFlowView } from '../flow/flowView.ts';
 import { defaultCorrosionRates } from '../patina/corrosion.ts';
 import { loadPatinaView } from '../patina/patinaView.ts';
+import { loadStoneView } from '../stone/stoneView.ts';
+import { shades, type ShadeName } from '../stone/site.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents } from './colourMapping.ts';
 import { createControls } from './controls.ts';
@@ -82,7 +85,20 @@ async function main(): Promise<void> {
     }).filter(([, v]) => v !== undefined)))
     : null;
   if (patina) console.info('patina options', patina.options);
-  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...(patina?.attributes ?? [])]);
+  // `stone=<years>` grows moss and lichen on a stone in a forest for that many
+  // whole years; `shade` (`half`, `damp` or `open`), `height` and `seed` override its
+  // defaults.
+  const stoneYears = Math.round(Number(params.get('stone')));
+  const stone = flow && stoneYears > 0
+    ? await loadStoneView(cache, flow, {
+      years: stoneYears,
+      shade: shades[pick(params.get('shade'), Object.keys(shades) as ShadeName[], 'half')],
+      ...(numberParam('height') !== undefined && { realHeightMetres: numberParam('height') }),
+      ...(numberParam('seed') !== undefined && { seed: numberParam('seed') }),
+    })
+    : null;
+  if (stone) console.info('forest stone options', stone.options);
+  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...(patina?.attributes ?? []), ...(stone?.attributes ?? [])]);
 
   const vertexPositions = await cache.load(q.meshPositions, 'float32');
   const vertexNormals = await cache.load(q.meshNormals, 'float32');
@@ -99,7 +115,7 @@ async function main(): Promise<void> {
   });
 
   const state = {
-    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : patina ? 'patinaColour' : 'normal',
+    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : stone ? 'stone' : patina ? 'patinaColour' : 'normal',
     radiusInSpacings: Number(params.get('radius')) || DEFAULT_KERNEL_RADIUS_IN_SPACINGS,
     display: {
       mode: pick(params.get('mode'), DISPLAY_MODES, 'field'),
@@ -119,6 +135,7 @@ async function main(): Promise<void> {
   const uploadValues = () => {
     const { values, mapping } = attributes.get(state.quantity)!.values();
     renderer.surfels.setValues(values, valueComponents(mapping), mapping);
+    renderer.stone = state.quantity === 'stone' ? stone?.surface() : undefined;
     vertexTransferStale = true;
   };
   const refreshDebugViews = () => {
@@ -204,7 +221,9 @@ async function main(): Promise<void> {
     const { mapping } = attributes.get(state.quantity)!.values();
     const shown = showing('flowLines')
       ? 'Flow graph edges (opacity by water carried, log scale over four decades; drips in orange)'
-      : `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)}), ${describeDisplay()}`;
+      : renderer.stone && state.display.mode === 'field'
+        ? attributes.get(state.quantity)!.label
+        : `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)}), ${describeDisplay()}`;
     const lines = [
       shown,
       `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${spacing}; `
@@ -277,8 +296,9 @@ async function main(): Promise<void> {
   const reroute = () => {
     flow!.update();
     patina?.update();
+    stone?.update();
     flowLinesStale = true;
-    if (state.quantity === 'flow' || state.quantity === 'drips' || (patina?.attributes.has(state.quantity) ?? false)) uploadValues();
+    if (state.quantity === 'flow' || state.quantity === 'drips' || (patina?.attributes.has(state.quantity) ?? false) || (stone?.attributes.has(state.quantity) ?? false)) uploadValues();
     requestRedraw(false);
   };
   const describe = () => controls.setStatus([...caption().slice(1), `last redraw ${lastRedrawMs.toFixed(1)} ms at ${canvas.width} × ${canvas.height}`]);
