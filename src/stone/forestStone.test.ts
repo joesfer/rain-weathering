@@ -83,6 +83,18 @@ describe('stone in a forest', () => {
     expect(mean(cleaned)).toBeLessThan(0.6 * mean((i) => stone.clean[i] < 0.1));
   });
 
+  it('grows powdery lichen on the sides and not on the crown, more with the years', () => {
+    const mean = (stone: ForestStone, among: (i: number) => boolean) => {
+      const picked = Array.from(stone.powder.keys()).filter(among);
+      return picked.reduce((sum, i) => sum + stone.powder[i], 0) / picked.length;
+    };
+    const old = run({ years: 40 }), young = run({ years: 10 });
+    const side = (i: number) => Math.abs(old.site.facingUp[i]) < 0.15, crown = (i: number) => old.site.facingUp[i] > 0.8;
+    expect(mean(old, crown)).toBeLessThan(0.02);
+    expect(mean(old, side)).toBeGreaterThan(0.2);
+    expect(mean(old, side)).toBeGreaterThan(1.5 * mean(young, side));
+  });
+
   it('packs finite values for the display', () => {
     const stone = run(), look = stoneLook(stone);
     expect(look.length).toBe(LOOK_COMPONENTS * stone.site.count);

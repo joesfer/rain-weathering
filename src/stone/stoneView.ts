@@ -40,6 +40,7 @@ export async function loadStoneView(cache: Cache, flow: FlowView, given: Partial
       ['stone-moss', scalar(`Moss ${after}, in mm`, () => stone.moss)],
       ['stone-lichen', scalar(`Age of the lichen ${after}, in years`, () => stone.lichenAge.map((age) => Math.max(0, age)))],
       ['stone-film', scalar(`Film of algae and dirt ${after}`, () => stone.film)],
+      ['stone-powder', scalar(`Powdery lichen ${after}`, () => stone.powder)],
       ['stone-grit', scalar(`Stone lost as grains ${after}, in mm`, () => stone.grit)],
       ['stone-damp', scalar('Share of the time damp', () => stone.site.damp)],
     ]),

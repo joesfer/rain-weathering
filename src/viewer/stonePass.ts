@@ -54,6 +54,7 @@ struct Look {
   moss: f32, film: f32, landed: f32, damp: f32,
   orange: f32, hollow: f32, grit: f32, clean: f32,
   lichenAge: f32, pale: f32, warm: f32, light: f32,
+  powder: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -61,7 +62,7 @@ struct Look {
 @group(0) @binding(2) var<storage, read> cellStart: array<u32>;
 @group(0) @binding(3) var<storage, read> surfelPositions: array<vec4f>;
 @group(0) @binding(4) var<storage, read> surfelNormals: array<vec4f>;
-@group(0) @binding(5) var<storage, read> surfelLooks: array<mat3x4f>;
+@group(0) @binding(5) var<storage, read> surfelLooks: array<mat4x4f>;
 
 // A pseudo-random value for each lattice point (pcg3d; Jarzynski & Olano 2020).
 fn hash(cell: vec3i) -> f32 {
@@ -112,7 +113,7 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let cell = vec3i(floor((x - stone.origin) / radius));
   let low = max(cell - 1, vec3i(0));
   let high = min(cell + 1, stone.dims - 1);
-  var sum = mat3x4f();
+  var sum = mat4x4f();
   var total = 0.0;
   for (var iz = low.z; iz <= high.z; iz++) {
     for (var iy = low.y; iy <= high.y; iy++) {
@@ -135,7 +136,7 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   let a = sum[0];
   let b = sum[1];
   let c = sum[2];
-  return Sample(Look(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w), total);
+  return Sample(Look(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w, sum[3].x), total);
 }
 
 @fragment fn fragmentMain(in: Varyings) -> @location(0) vec4f {
@@ -195,6 +196,9 @@ fn evaluate(x: vec3f, n: vec3f) -> Sample {
   colour = mix(colour, vec3f(0.15, 0.125, 0.09), min(dirt, 0.8));
   // Clean stone where moss came loose.
   colour = mix(colour, vec3f(0.69, 0.665, 0.61) * grain, 0.8 * v.clean * (1.0 - smoothstep(0.7, 1.2, n4 + n2)));
+  // Powdery lichen: no clear edge, and the grains of the stone show through.
+  let powder = smoothstep(-0.2, 0.75, 1.75 * v.powder - 1.45 + 0.95 * n110 + 0.6 * n30 + 0.3 * n12 + 0.2 * n4 + 0.12 * n2) * smoothstep(0.02, 0.3, v.powder);
+  colour = mix(colour, vec3f(0.618, 0.650, 0.572) * mix(1.0, grain, 0.7), 0.75 * powder * (1.0 - 0.6 * smoothstep(0.35, 1.1, pit)));
   // Lichen: ragged edges, and holes in the crust.
   let crust = smoothstep(0.0, 5.0, v.lichenAge + 3.2 * n4 + 3.0 * n2 + 2.0 * n7) * (1.0 - 0.85 * smoothstep(0.1, 0.6, 0.7 * n4 + 0.8 * n2 + 0.6 * n7));
   let lichen = mix(mix(vec3f(0.58, 0.61, 0.54), vec3f(0.72, 0.73, 0.70), v.pale), vec3f(0.66, 0.61, 0.49), v.warm);

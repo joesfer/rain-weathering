@@ -17,6 +17,10 @@ import { averageOver, shades, smoothstep, surveySite, type Shade, type Site, typ
  * - Film: algae and dirt turn pale stone grey-brown in blotches, darker where
  *   rain lands, green where it stays wettest. It has to start again where a
  *   clump of moss came loose, which leaves a clean pale patch for a while.
+ * - Powdery lichen: a pale crust with no clear edge, on stone out of the rain.
+ *   Such lichens (Lepraria) grow "frequently on surfaces sheltered from direct
+ *   rain", often shaded and humid (British Lichen Society, Stereocaulaceae).
+ *   They repel water and live mostly on vapour (Hamlett et al. 2011).
  * - Orange algae: shaded stone that is damp but not soaked, mostly beside
  *   moss. At Angkor, orange algae are the first to cover shaded stone.
  * - Dirt in the hollows.
@@ -41,6 +45,8 @@ export interface ForestStone {
   readonly lichenKind: Int8Array;
   /** How far the film of algae and dirt has come, 0 to 1. */
   readonly film: Float32Array;
+  /** How much powdery lichen there is, 0 to 1. */
+  readonly powder: Float32Array;
   /** Depth of stone lost as grains, in mm. */
   readonly grit: Float32Array;
   /** How clean the stone is after a clump of moss came loose: 1 at first, fading to 0. */
@@ -56,6 +62,8 @@ export const NO_LICHEN = -6;
 const GRIT_PER_YEAR = 0.03;
 /** Share of the way to its final level that the film goes each year. */
 const FILM_PER_YEAR = 0.12;
+/** Years in which powdery lichen gets about two thirds of the way to its final level. A guess: no measured speed was found. */
+const POWDER_YEARS = 20;
 /** Years over which clean stone turns back. */
 const CLEAN_YEARS = 12;
 /** Years before lichen shows again on stone that moss has left. */
@@ -73,6 +81,7 @@ export function weatherStone(inputs: StoneInputs, options: StoneOptions = defaul
 
   const lichenAge = new Float32Array(count);
   const film = new Float32Array(count);
+  const powder = new Float32Array(count);
   const grit = new Float32Array(count);
   const clean = new Float32Array(count);
   for (let i = 0; i < count; i++) {
@@ -80,19 +89,25 @@ export function weatherStone(inputs: StoneInputs, options: StoneOptions = defaul
     lichenAge[i] = Math.max(NO_LICHEN, Math.min(years - lichen.arrival[i], sinceCleared - LICHEN_RETURNS));
     const settled = smoothstep(0.22, 0.7, site.damp[i]) * smoothstep(0.01, 0.1, site.light[i]);
     film[i] = settled * (1 - Math.exp(-FILM_PER_YEAR * (1 + 0.6 * site.noise(i, 0.06, 21)) * Math.min(years, sinceCleared)));
+    powder[i] = powderSuits(site, i) * (1 - Math.exp(-Math.min(years, sinceCleared) / POWDER_YEARS));
     grit[i] = GRIT_PER_YEAR * years * site.damp[i] * (0.35 + 0.65 * smoothstep(0, 8, site.supply[i])) * (1 + 0.5 * site.noise(i, 0.08, 70));
     clean[i] = Math.exp(-((sinceCleared / CLEAN_YEARS) ** 2));
   }
-  return { site, moss, lichenAge, lichenKind: lichen.kind, film, grit, clean, mossNearby: averageOver(moss, site.areas, site.wide) };
+  return { site, moss, lichenAge, lichenKind: lichen.kind, film, powder, grit, clean, mossNearby: averageOver(moss, site.areas, site.wide) };
 }
 
-/** Values per surfel in `stoneLook`: three `vec4f`. */
-export const LOOK_COMPONENTS = 12;
+/** How well powdery lichen does on a surfel, 0 to 1: out of the rain, with some light, and not soaked. */
+export function powderSuits(site: Site, i: number): number {
+  return (1 - smoothstep(0.1, 0.36, site.landed[i])) * smoothstep(0.06, 0.25, site.light[i]) * (1 - smoothstep(0.6, 0.8, site.damp[i]));
+}
+
+/** Values per surfel in `stoneLook`: four `vec4f`, of which the last three values are spare. */
+export const LOOK_COMPONENTS = 16;
 
 /**
  * What the display needs at each surfel, so that it only adds the detail
  * finer than the surfels: moss, film, landed rain, dampness; orange, hollow,
- * grit, clean; lichen age, paleness, warmth; light.
+ * grit, clean; lichen age, paleness, warmth, light; powdery lichen.
  */
 export function stoneLook(stone: ForestStone): Float32Array {
   const { site } = stone;
@@ -106,6 +121,7 @@ export function stoneLook(stone: ForestStone): Float32Array {
       stone.moss[i], stone.film[i], site.landed[i], damp,
       orange, site.hollow[i], stone.grit[i], stone.clean[i],
       stone.lichenAge[i], kind?.pale ?? 0.6, kind?.warm ?? 0, site.light[i],
+      stone.powder[i],
     ], LOOK_COMPONENTS * i);
   }
   return look;
