@@ -8,7 +8,7 @@ const stops = VIRIDIS_STOPS.map(([r, g, b]) => `vec3f(${r}, ${g}, ${b})`).join('
 
 export const COLOUR_MAPPING_WGSL = /* wgsl */ `
 struct Mapping {
-  // 0 linear, 1 log, 2 direction, 3 categorical.
+  // 0 linear, 1 log, 2 direction, 3 categorical, 4 colour.
   kind: u32,
   categoryCount: u32,
   // The ramp's start and end; for log, in powers of ten.
@@ -30,6 +30,11 @@ fn viridis(t: f32) -> vec3f {
   return mix(VIRIDIS[i], VIRIDIS[i + 1u], x - f32(i));
 }
 
+fn toDisplay(linear: vec3f) -> vec3f {
+  let x = clamp(linear, vec3f(0.0), vec3f(1.0));
+  return select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, 12.92 * x, x <= vec3f(0.0031308));
+}
+
 fn mapColour(m: Mapping, v: vec3f) -> vec3f {
   switch m.kind {
     case 0u: { return viridis((v.x - m.low) / (m.high - m.low)); }
@@ -40,6 +45,7 @@ fn mapColour(m: Mapping, v: vec3f) -> vec3f {
     case 2u: {
       return 0.5 * v / max(length(v), 1e-20) + 0.5;
     }
+    case 4u: { return toDisplay(v); }
     default: {
       let k = u32(clamp(round(v.x), 0.0, f32(m.categoryCount - 1u)));
       return m.categories[k].rgb;
@@ -68,6 +74,9 @@ export function mappingUniforms(mapping: ColourMapping): ArrayBuffer {
       break;
     case 'direction':
       u[0] = 2;
+      break;
+    case 'colour':
+      u[0] = 4;
       break;
     case 'categorical':
       u[0] = 3;

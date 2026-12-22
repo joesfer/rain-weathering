@@ -1,6 +1,5 @@
 import { SurfelFate, type FlowGraph } from '../flow/flowGraph.ts';
-import { buildGrid } from '../surfels/spatialGrid.ts';
-import { normalsAgree } from '../surfels/surfels.ts';
+import { surfelsWithin, type SurfelLists } from '../surfels/surfelsWithin.ts';
 
 /**
  * Turns the flow graph's averaged sheet of water into separate rivulets.
@@ -28,6 +27,9 @@ import { normalsAgree } from '../surfels/surfels.ts';
  * Two rivulets closer than a rivulet's width touch, so they become one: a
  * path steers towards any larger one that passed within that distance.
  * Without this, a finer sampling would keep more tracks side by side.
+ *
+ * The bumps change slowly as dirt and corrosion build up, so tracks computed
+ * for a later time drift away from the earlier ones instead of jumping.
  */
 export interface RivuletOptions {
   /** Paths closer than this join, in model units. At least the surfel spacing. */
@@ -43,11 +45,22 @@ export interface RivuletOptions {
 const JOINING_TURN = 1;
 
 /**
- * The graph with every surfel's shares replaced by a single 1. `rain` weighs
- * the strays of paths that meet; the same rain always gives the same tracks.
+ * Prepares `graph` for gathering and returns a function giving the graph with
+ * every surfel's shares replaced by a single 1. `rain` weighs the strays of
+ * paths that meet. `time` moves the bumps on: they are entirely different
+ * once it has grown by 1. The same rain and time always give the same tracks.
  */
-export function gatherIntoRivulets(
-  graph: FlowGraph, positions: Float32Array, normals: Float32Array, rain: ArrayLike<number>, options: RivuletOptions,
+export function prepareRivulets(
+  graph: FlowGraph, positions: Float32Array, normals: Float32Array, options: RivuletOptions,
+): (rain: ArrayLike<number>, time?: number) => FlowGraph {
+  // Finding the paths within reach takes most of the time, so it is done once.
+  const touching = surfelsWithin(positions, normals, graph.fate.length, options.width);
+  return (rain, time = 0) => gather(graph, positions, normals, touching, rain, time, options);
+}
+
+function gather(
+  graph: FlowGraph, positions: Float32Array, normals: Float32Array, touching: SurfelLists,
+  rain: ArrayLike<number>, time: number, options: RivuletOptions,
 ): FlowGraph {
   const { fate, offsets, targets, fractions, order } = graph;
   const count = fate.length;
@@ -56,8 +69,6 @@ export function gatherIntoRivulets(
   // Water-weighted sum of the strays arriving at each surfel, as vectors.
   const stray = new Float64Array(3 * count);
   const done = new Uint8Array(count);
-  const grid = buildGrid(options.width, positions, count);
-  const reach2 = options.width * options.width;
   const maxTurn = (options.wanderDegrees * Math.PI) / 180;
 
   for (let r = 0; r < count; r++) {
@@ -84,16 +95,15 @@ export function gatherIntoRivulets(
 
       const w = water[i];
       const carried = w > 0 ? (stray[3 * i] * sx + stray[3 * i + 1] * sy + stray[3 * i + 2] * sz) / w : 0;
-      let turn = Math.tan(maxTurn * smoothNoise(px / options.wanderLength, py / options.wanderLength, pz / options.wanderLength, options.seed));
+      let turn = Math.tan(maxTurn * driftingNoise(px / options.wanderLength, py / options.wanderLength, pz / options.wanderLength, time, options.seed));
       // The largest path already routed within reach, if it carries more than this one.
       let larger = -1, most = w;
-      grid.forEachNear(px, py, pz, (j) => {
-        if (!done[j] || water[j] <= most || !normalsAgree(normals, i, normals, j)) return;
-        const ex = positions[3 * j] - px, ey = positions[3 * j + 1] - py, ez = positions[3 * j + 2] - pz;
-        if (ex * ex + ey * ey + ez * ez > reach2) return;
+      for (let k = touching.offsets[i]; k < touching.offsets[i + 1]; k++) {
+        const j = touching.indices[k];
+        if (!done[j] || water[j] <= most) continue;
         larger = j;
         most = water[j];
-      });
+      }
       if (larger >= 0) {
         const side = (positions[3 * larger] - px) * sx + (positions[3 * larger + 1] - py) * sy + (positions[3 * larger + 2] - pz) * sz;
         turn = Math.sign(side) * JOINING_TURN;
@@ -122,6 +132,18 @@ export function gatherIntoRivulets(
     water[targets[pick]] += water[i];
   }
   return { ...graph, fractions: single };
+}
+
+/**
+ * Smooth noise that changes with `time`: an unrelated field at every whole
+ * number, with a blend in between that keeps its strength.
+ */
+function driftingNoise(x: number, y: number, z: number, time: number, seed: number): number {
+  const field = Math.floor(time), angle = ((time - field) * Math.PI) / 2;
+  const from = smoothNoise(x, y, z, seed + 7 * field);
+  if (angle === 0) return from;
+  const blended = Math.cos(angle) * from + Math.sin(angle) * smoothNoise(x, y, z, seed + 7 * (field + 1));
+  return Math.max(-1, Math.min(1, blended));
 }
 
 /** Random values at whole-number points, blended smoothly between them; -1 to 1. */

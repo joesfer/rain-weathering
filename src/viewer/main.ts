@@ -15,6 +15,7 @@ import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import type { RoutingMode } from '../flow/flowGraph.ts';
 import { loadFlowView } from '../flow/flowView.ts';
+import { defaultCorrosionRates } from '../patina/corrosion.ts';
 import { loadPatinaView } from '../patina/patinaView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents } from './colourMapping.ts';
@@ -67,13 +68,17 @@ async function main(): Promise<void> {
   }
   // `patina=<years>` builds up the patina for that many whole years over the flow
   // graph; `height` (real height in metres), `width` (rivulet width in
-  // metres), `wander` (degrees) and `seed` override its defaults. Flow lines
-  // then show the last year's water, running in separate rivulets.
+  // metres), `wander` (degrees), `shift` (years for the rivulets to shift),
+  // `soot` (µm settling per year), `uneven` (0 for even metal) and `seed`
+  // override its defaults. Flow lines then show the last year's water, running
+  // in separate rivulets.
   const patinaYears = Number(params.get('patina'));
   const numberParam = (name: string) => (params.has(name) && Number.isFinite(Number(params.get(name))) ? Number(params.get(name)) : undefined);
   const patina = flow && patinaYears > 0
     ? await loadPatinaView(cache, flow, Object.fromEntries(Object.entries({
-      years: patinaYears, realHeightMetres: numberParam('height'), rivuletWidthMetres: numberParam('width'), wanderDegrees: numberParam('wander'), seed: numberParam('seed'),
+      years: patinaYears, realHeightMetres: numberParam('height'), rivuletWidthMetres: numberParam('width'), wanderDegrees: numberParam('wander'),
+      yearsToShift: numberParam('shift'), unevenness: numberParam('uneven'), seed: numberParam('seed'),
+      rates: params.has('soot') ? { ...defaultCorrosionRates, soot: numberParam('soot') ?? defaultCorrosionRates.soot } : undefined,
     }).filter(([, v]) => v !== undefined)))
     : null;
   if (patina) console.info('patina options', patina.options);
@@ -94,7 +99,7 @@ async function main(): Promise<void> {
   });
 
   const state = {
-    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : 'normal',
+    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : patina ? 'patinaColour' : 'normal',
     radiusInSpacings: Number(params.get('radius')) || DEFAULT_KERNEL_RADIUS_IN_SPACINGS,
     display: {
       mode: pick(params.get('mode'), DISPLAY_MODES, 'field'),
