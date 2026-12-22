@@ -23,11 +23,13 @@ export interface Shade {
   readonly skyShare: number;
 }
 
-export type ShadeName = 'damp' | 'half';
+export type ShadeName = 'damp' | 'half' | 'open';
 
 export const shades: Readonly<Record<ShadeName, Shade>> = {
   damp: { dryingPerDay: 0.36, skyShare: 0.4 },
   half: { dryingPerDay: 0.5, skyShare: 0.5 },
+  /** Out of the trees: for comparing with a garden wall. The rain is still a forest's, with little wind. */
+  open: { dryingPerDay: 1, skyShare: 0.6 },
 };
 
 export interface StoneInputs {

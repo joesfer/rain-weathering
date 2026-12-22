@@ -173,15 +173,15 @@ With `stone=<years>` in the URL, the page shows the model as stone left standing
 
 - **Dampness drives everything** (`site.ts`): the share of the time each surfel is wet, from the water it keeps after a shower and how fast it dries, plus humid air and water rising from the ground. Stone soaks water sideways, so this uses the flow graph's average water, not the rivulets.
 - **Lichen spreads as discs** (`lichen.ts`), each from a random start at its own speed, and the first to arrive keeps the ground. It is solved once, as a shortest path in years (Dijkstra 1959).
-- **Moss creeps and thickens** (`moss.ts`) where stone is damp, lit and faces up, to at most 26 mm. Clumps come loose and leave clean stone.
+- **Moss grows as cushions or mats** (`moss.ts`) where stone is lit and faces up, to at most 26 mm thick. Where the stone dries between showers it stays in joints and hollows, as round cushions that widen by about 1 mm a year. Where the stone stays damp it creeps up to 9 mm a year and grows together. Clumps come loose and leave clean stone.
 - **The stone weathers** (`forestStone.ts`): it loses grains, and a film of algae and dirt turns it grey-brown, green where it stays wettest and orange in shade beside moss.
 - **Moss raises the surface** (`viewer/stonePass.ts`). The mesh is drawn with its vertices pushed out by the moss. Noise finer than the surfels breaks up the edges and tilts the normals.
 
-Lichen speeds follow measured crusts. The amounts, the dampness limits, the wearing of the stone and the colours are set by eye against photos of the figures.
+Lichen speeds follow measured crusts. The amounts, the dampness limits, the wearing of the stone and the colours are set by eye against photos of the figures. The size and number of the cushions follow photos of a brick garden wall in England, about 20 years old.
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `shade` | `half` for half shade, or `damp` for damp shade: slower drying, more moss | `half` |
+| `shade` | `half` for half shade, `damp` for damp shade: slower drying, more moss; or `open` for stone out of the trees, such as a garden wall | `half` |
 | `height` | real height of the model, in metres | 1.8 |
 | `seed` | picks different colonies | 1 |
 

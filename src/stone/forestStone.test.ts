@@ -6,7 +6,8 @@ import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/ne
 import { sampleSurfels } from '../surfels/sampling.ts';
 import { defaultStoneOptions, LOOK_COMPONENTS, stoneLook, weatherStone, type ForestStone, type StoneOptions } from './forestStone.ts';
 import { growLichen, lichenKinds } from './lichen.ts';
-import { THICKEST } from './moss.ts';
+import { createRandom } from '../random.ts';
+import { growMoss, THICKEST } from './moss.ts';
 import { shades, type Site, type StoneInputs } from './site.ts';
 
 /** A ball, open to the sky: rain and light depend only on how far each surfel faces up. */
@@ -89,27 +90,31 @@ describe('stone in a forest', () => {
   });
 });
 
+/** A flat square sheet of evenly good ground, 2 mm between surfels, `side` surfels across. */
+function flatSheet(side: number, damp: number, hollow: (column: number) => number = () => 0): Site {
+  const count = side * side;
+  const at = (i: number) => [2 * (i % side), 2 * Math.floor(i / side)];
+  const millimetres = (i: number, j: number) => Math.hypot(at(i)[0] - at(j)[0], at(i)[1] - at(j)[1]);
+  const offsets = new Uint32Array(count + 1), indices: number[] = [];
+  for (let i = 0; i < count; i++) {
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = (i % side) + dx, y = Math.floor(i / side) + dy;
+      if (x >= 0 && x < side && y >= 0 && y < side) indices.push(y * side + x);
+    }
+    offsets[i + 1] = indices.length;
+  }
+  const fill = (v: number) => new Float32Array(count).fill(v);
+  const lists = { offsets, indices: Uint32Array.from(indices) };
+  return {
+    count, scale: 1, areas: fill(1), squareMetres: 1e-9, near: lists, wide: lists, light: fill(1), landed: new Float64Array(count).fill(1),
+    supply: fill(1), facingUp: fill(1), hollow: fill(0).map((_, i) => hollow(i % side)), damp: fill(damp), millimetres, noise: () => 0,
+  };
+}
+
 describe('lichen', () => {
   it('spreads as a disc at the speed of its kind', () => {
-    // A flat sheet of evenly good ground, 2 mm between surfels, with one colony of the first kind at its centre.
-    const side = 101, count = side * side, kind = lichenKinds[0];
-    const at = (i: number) => [2 * (i % side), 2 * Math.floor(i / side)];
-    const millimetres = (i: number, j: number) => Math.hypot(at(i)[0] - at(j)[0], at(i)[1] - at(j)[1]);
-    const offsets = new Uint32Array(count + 1), indices: number[] = [];
-    for (let i = 0; i < count; i++) {
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const x = (i % side) + dx, y = Math.floor(i / side) + dy;
-        if (x >= 0 && x < side && y >= 0 && y < side) indices.push(y * side + x);
-      }
-      offsets[i + 1] = indices.length;
-    }
-    const fill = (v: number) => new Float32Array(count).fill(v);
-    const lists = { offsets, indices: Uint32Array.from(indices) };
-    const site: Site = {
-      count, scale: 1, areas: fill(1), squareMetres: 1e-9, near: lists, wide: lists, light: fill(1), landed: new Float64Array(count).fill(1),
-      supply: fill(1), facingUp: fill(1), hollow: fill(0), damp: fill(0.45), millimetres, noise: () => 0,
-    };
-    const centre = (count - 1) / 2, years = 100;
+    const site = flatSheet(101, 0.45), kind = lichenKinds[0];
+    const centre = (site.count - 1) / 2, years = 100;
     // Every random number is 0: one spore, of the first kind, in year 3, with the least vigour.
     const { arrival } = growLichen(site, years, () => centre, () => 0);
     let area = 0;
@@ -117,5 +122,30 @@ describe('lichen', () => {
     const radius = 0.3 * kind.speed * (years - 3);
     expect(Math.sqrt(area / Math.PI) / radius).toBeGreaterThan(0.9);
     expect(Math.sqrt(area / Math.PI) / radius).toBeLessThan(1.1);
+  });
+});
+
+describe('moss', () => {
+  // A groove 10 mm wide every 60 mm, like the joints of a brick wall, and 20 years.
+  const inGroove = (column: number) => column % 30 < 5;
+  const grow = (damp: number) => {
+    const site = { ...flatSheet(120, damp, (column) => (inGroove(column) ? 4 : 0)), squareMetres: 0.24 ** 2 };
+    const random = createRandom(1);
+    const { thickness } = growMoss(site, 20, () => Math.floor(random() * site.count), random);
+    const covered = (groove: boolean) => {
+      const columns = Array.from(thickness.keys()).filter((i) => inGroove(i % 120) === groove);
+      return columns.filter((i) => thickness[i] > 0).length / columns.length;
+    };
+    return { grooves: covered(true), flat: covered(false) };
+  };
+
+  it('keeps to the grooves where the stone dries between showers', () => {
+    const { grooves, flat } = grow(0.4);
+    expect(grooves).toBeGreaterThan(0.05);
+    expect(flat).toBeLessThan(0.2 * grooves);
+  });
+
+  it('spreads over the flat stone where it stays damp', () => {
+    expect(grow(0.7).flat).toBeGreaterThan(0.5);
   });
 });

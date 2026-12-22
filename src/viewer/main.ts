@@ -86,7 +86,7 @@ async function main(): Promise<void> {
     : null;
   if (patina) console.info('patina options', patina.options);
   // `stone=<years>` grows moss and lichen on a stone in a forest for that many
-  // whole years; `shade` (`half` or `damp`), `height` and `seed` override its
+  // whole years; `shade` (`half`, `damp` or `open`), `height` and `seed` override its
   // defaults.
   const stoneYears = Math.round(Number(params.get('stone')));
   const stone = flow && stoneYears > 0
