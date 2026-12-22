@@ -27,20 +27,20 @@ export interface Moss {
 }
 
 /** Places where moss could start, per m² per year. Set from the number of cushions in the joints of the brick wall. */
-const STARTS = 90;
+const STARTS = 180;
 /** Share of the starts that take on good stone with no hollow: cushions, counted on the bricks of that wall, and mats, by eye. */
-const CUSHIONS_ON_OPEN_STONE = 0.05;
-const MATS_ON_OPEN_STONE = 0.3;
+const CUSHIONS_ON_OPEN_STONE = 0.03;
+const MATS_ON_OPEN_STONE = 0.15;
 /** Bare stone takes this many years to hold its first moss. */
 const FIRST_YEARS = 3;
 /** How well a crack holds the first shoots, against 1 for a joint. By eye. */
 const CRACK_FOOTHOLD = 0.2;
 /** Fastest creep of the edge, in mm per year: mats cover suitable stone in 20 to 30 years, cushions reach 25 mm across in 20. */
 const MAT_CREEP = 9;
-const CUSHION_CREEP = 0.7;
-/** Fastest thickening, in mm per year, and the greatest thickness, in mm. A cushion thickens as fast as it widens, so it is a dome. */
+const CUSHION_CREEP = 0.9;
+/** Fastest thickening, in mm per year, and the greatest thickness, in mm. A cushion thickens faster than its edge moves, so it is a steep dome. */
 const MAT_THICKENING = 3.2;
-const CUSHION_THICKENING = 0.7;
+const CUSHION_THICKENING = 1.1;
 export const THICKEST = 26;
 const THICKEST_CUSHION = 14;
 const FIRST_THICKNESS = 1.2;
@@ -59,7 +59,7 @@ export function mossSuits(site: Site): { mat: Float32Array; cushion: Float32Arra
     const holds = clamp(smoothstep(-0.1, 0.65, up) + 0.3 * clamp(site.hollow[i] / 3, 0, 1) * smoothstep(-0.35, 0.1, up), 0, 1);
     const rained = 0.15 + 0.85 * smoothstep(0.02, 0.35, site.landed[i]);
     const place = smoothstep(0.02, 0.2, site.light[i]) * holds * rained;
-    mat[i] = smoothstep(0.52, 0.75, damp) * place;
+    mat[i] = site.mats ? smoothstep(0.52, 0.75, damp) * place : 0;
     cushion[i] = smoothstep(0.15, 0.45, damp) * place;
   }
   return { mat, cushion };

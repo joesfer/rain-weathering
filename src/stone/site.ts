@@ -21,15 +21,20 @@ export interface Shade {
   readonly dryingPerDay: number;
   /** Share of that drying which stops where the stone sees no sky, 0 to 1. */
   readonly skyShare: number;
+  /** Share of the rain that is driven by wind, 0 to 1. */
+  readonly windShare: number;
+  readonly daysBetweenShowers: number;
+  /** Whether the mosses that grow as mats live here. They need shelter from sun and wind; cushions don't. */
+  readonly mats: boolean;
 }
 
 export type ShadeName = 'damp' | 'half' | 'open';
 
 export const shades: Readonly<Record<ShadeName, Shade>> = {
-  damp: { dryingPerDay: 0.36, skyShare: 0.4 },
-  half: { dryingPerDay: 0.5, skyShare: 0.5 },
-  /** Out of the trees: for comparing with a garden wall. The rain is still a forest's, with little wind. */
-  open: { dryingPerDay: 1, skyShare: 0.6 },
+  damp: { dryingPerDay: 0.36, skyShare: 0.4, windShare: 0.15, daysBetweenShowers: 4, mats: true },
+  half: { dryingPerDay: 0.5, skyShare: 0.5, windShare: 0.15, daysBetweenShowers: 4, mats: true },
+  /** An exposed garden wall in England: as much wind as the copper gets, and rain on 135 days a year (Met Office, 1991-2020). */
+  open: { dryingPerDay: 0.8, skyShare: 0.8, windShare: 0.5, daysBetweenShowers: 2.75, mats: false },
 };
 
 export interface StoneInputs {
@@ -50,6 +55,7 @@ export interface StoneInputs {
 
 export interface Site {
   readonly count: number;
+  readonly mats: boolean;
   /** Model units per metre. */
   readonly scale: number;
   readonly areas: Float32Array;
@@ -77,10 +83,7 @@ export interface Site {
   noise(i: number, size: number, seed: number): number;
 }
 
-/** Share of the rain driven by wind. Copper in the open uses 0.5; trees stop most of the wind. */
-const WIND_SHARE = 0.15;
 const SHOWER_MM = 10;
-const DAYS_BETWEEN_SHOWERS = 4;
 /** Water that level stone holds in its pores and as a film, in mm. Upright stone holds less than half. */
 const STONE_HOLDS_MM = 0.65;
 const POND_HOLDS_MM = 2;
@@ -99,7 +102,7 @@ export function surveySite(inputs: StoneInputs, realHeightMetres: number, shade:
   const wide = surfelsWithin(p, n, count, Math.max(NEIGHBOURHOOD_METRES * scale, 3 * spacing));
   const average = (values: ArrayLike<number>, lists: SurfelLists) => averageOver(values, areas, lists);
 
-  const landed = meanRain(inputs, WIND_SHARE);
+  const landed = meanRain(inputs, shade.windShare);
   const { accumulated } = routeRain(graph, landed.map((perArea, i) => perArea * areas[i]));
   const supply = average(accumulated.map((water, i) => (SHOWER_MM * water) / areas[i]), near);
   const light = average(skyVisibility, near);
@@ -125,14 +128,14 @@ export function surveySite(inputs: StoneInputs, realHeightMetres: number, shade:
     const holds = STONE_HOLDS_MM * (0.45 + 0.55 * clamp(facingUp[i], 0, 1))
       + (graph.pond[i] >= 0 ? POND_HOLDS_MM : 0) + HOLLOW_HOLDS_MM * clamp(hollow[i] / 2, 0, 1);
     const drying = shade.dryingPerDay * (1 - shade.skyShare + shade.skyShare * light[i]);
-    const dryAfterRain = Math.exp((-1.6 * Math.min(holds, supply[i])) / drying / DAYS_BETWEEN_SHOWERS);
+    const dryAfterRain = Math.exp((-1.6 * Math.min(holds, supply[i])) / drying / shade.daysBetweenShowers);
     const height = (p[3 * i + 1] - foot) / scale;
     const dryAboveGround = 1 - 0.65 * Math.exp(-height / RISING_DAMP_METRES);
     damp[i] = 1 - (1 - HUMID_AIR) * dryAfterRain * dryAboveGround;
   }
 
   return {
-    count, scale, areas, squareMetres: area / scale ** 2, near, wide, light, landed, supply, facingUp, hollow, damp,
+    count, mats: shade.mats, scale, areas, squareMetres: area / scale ** 2, near, wide, light, landed, supply, facingUp, hollow, damp,
     millimetres: (i, j) => (1000 * Math.hypot(p[3 * j] - p[3 * i], p[3 * j + 1] - p[3 * i + 1], p[3 * j + 2] - p[3 * i + 2])) / scale,
     noise(i, size, seed) {
       const s = 1 / (size * scale);

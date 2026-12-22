@@ -107,7 +107,7 @@ function flatSheet(side: number, damp: number, hollow: (column: number) => numbe
   const fill = (v: number) => new Float32Array(count).fill(v);
   const lists = { offsets, indices: Uint32Array.from(indices) };
   return {
-    count, scale: 1, areas: fill(1), squareMetres: 1e-9, near: lists, wide: lists, light: fill(1), landed: new Float64Array(count).fill(1),
+    count, mats: true, scale: 1, areas: fill(1), squareMetres: 1e-9, near: lists, wide: lists, light: fill(1), landed: new Float64Array(count).fill(1),
     supply: fill(1), facingUp: fill(1), hollow: fill(0).map((_, i) => hollow(i % side)), damp: fill(damp), millimetres, noise: () => 0,
   };
 }
@@ -152,7 +152,8 @@ describe('moss', () => {
   it('keeps to the grooves where the stone dries between showers', () => {
     const { grooves, flat } = grow(0.4);
     expect(grooves).toBeGreaterThan(0.05);
-    expect(flat).toBeLessThan(0.2 * grooves);
+    // Cushions wider than the groove spill onto the flat stone beside it.
+    expect(flat).toBeLessThan(grooves / 3);
   });
 
   it('spreads over the flat stone where it stays damp', () => {

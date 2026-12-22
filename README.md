@@ -181,7 +181,7 @@ Lichen speeds follow measured crusts. The amounts, the dampness limits, the wear
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `shade` | `half` for half shade, `damp` for damp shade: slower drying, more moss; or `open` for stone out of the trees, such as a garden wall | `half` |
+| `shade` | `half` for half shade, `damp` for damp shade: slower drying, more moss; or `open` for an exposed garden wall in England: more frequent, wind-driven rain, and only the mosses that grow as cushions | `half` |
 | `height` | real height of the model, in metres | 1.8 |
 | `seed` | picks different colonies | 1 |
 
