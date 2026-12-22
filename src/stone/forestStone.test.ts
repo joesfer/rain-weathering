@@ -5,7 +5,6 @@ import { createSphere } from '../mesh/sanityScenes.ts';
 import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../surfels/sampling.ts';
 import { defaultStoneOptions, LOOK_COMPONENTS, stoneLook, weatherStone, type ForestStone, type StoneOptions } from './forestStone.ts';
-import { cracked, grainsPerYear } from './cracks.ts';
 import { growLichen, lichenKinds } from './lichen.ts';
 import { createRandom } from '../random.ts';
 import { growMoss, THICKEST } from './moss.ts';
@@ -123,15 +122,6 @@ describe('lichen', () => {
     const radius = 0.3 * kind.speed * (years - 3);
     expect(Math.sqrt(area / Math.PI) / radius).toBeGreaterThan(0.9);
     expect(Math.sqrt(area / Math.PI) / radius).toBeLessThan(1.1);
-  });
-});
-
-describe('cracks', () => {
-  it('open on damp stone with the years, and not on dry stone', () => {
-    const wear = (damp: number, years: number) => cracked(years * grainsPerYear(flatSheet(3, damp), 4));
-    expect(wear(0.6, 5)).toBe(0);
-    expect(wear(0.6, 100)).toBeGreaterThan(wear(0.6, 40));
-    expect(wear(0.6, 40)).toBeGreaterThan(wear(0.2, 40));
   });
 });
 

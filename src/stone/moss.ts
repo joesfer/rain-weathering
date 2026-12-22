@@ -1,5 +1,4 @@
 import type { Random } from '../random.ts';
-import { cracked, grainsPerYear } from './cracks.ts';
 import { clamp, smoothstep, type Site } from './site.ts';
 import { TimeQueue } from './timeQueue.ts';
 
@@ -7,7 +6,7 @@ import { TimeQueue } from './timeQueue.ts';
  * Moss. It grows in two ways, and the damp decides between them:
  *
  * - Cushions, where the stone dries between showers. They start almost only
- *   in joints, hollows and cracks, and stay round and small: on a brick wall about 20
+ *   in joints and hollows, and stay round and small: on a brick wall about 20
  *   years old in England they are 10 to 25 mm wide.
  * - Mats, where the stone stays damp. They start anywhere, creep several
  *   millimetres a year and grow together, as on the shaded Otagi statues.
@@ -33,8 +32,6 @@ const CUSHIONS_ON_OPEN_STONE = 0.03;
 const MATS_ON_OPEN_STONE = 0.15;
 /** Bare stone takes this many years to hold its first moss. */
 const FIRST_YEARS = 3;
-/** How well a crack holds the first shoots, against 1 for a joint. By eye. */
-const CRACK_FOOTHOLD = 0.2;
 /** Fastest creep of the edge, in mm per year: mats cover suitable stone in 20 to 30 years, cushions reach 25 mm across in 20. */
 const MAT_CREEP = 9;
 const CUSHION_CREEP = 0.9;
@@ -65,13 +62,9 @@ export function mossSuits(site: Site): { mat: Float32Array; cushion: Float32Arra
   return { mat, cushion };
 }
 
-/**
- * How well a surfel catches the first shoots in a given year, 0 to 1. Grit
- * and water gather where the stone around stands higher, and in cracks,
- * which are too narrow to be as good as a joint.
- */
-export function foothold(site: Site, i: number, year: number): number {
-  return Math.max(smoothstep(0.5, 3, site.hollow[i]), CRACK_FOOTHOLD * cracked(year * grainsPerYear(site, i)));
+/** How well a surfel catches the first shoots, 0 to 1: grit and water gather where the stone around stands higher. */
+export function foothold(site: Site, i: number): number {
+  return smoothstep(0.5, 3, site.hollow[i]);
 }
 
 export function growMoss(site: Site, years: number, randomSurfel: () => number, random: Random): Moss {
@@ -100,7 +93,7 @@ export function growMoss(site: Site, years: number, randomSurfel: () => number, 
     if (year > FIRST_YEARS) {
       for (let k = 0; k < STARTS * site.squareMetres; k++) {
         const i = randomSurfel();
-        const caught = foothold(site, i, year);
+        const caught = foothold(site, i);
         const takes = Math.max(mat[i] * MATS_ON_OPEN_STONE, cushion[i] * Math.max(CUSHIONS_ON_OPEN_STONE, caught));
         if (random() < takes) queue.push(year - 1 + random(), i);
       }
