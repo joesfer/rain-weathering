@@ -1,12 +1,11 @@
-import { surfelQuantityNames as q } from '../cache/format.ts';
 import type { Cache } from '../cache/readCache.ts';
 import type { FlowView } from '../flow/flowView.ts';
-import { rainQuantityNames } from '../rain/rainQuantities.ts';
 import { linearMapping, logMapping } from '../viewer/colourMapping.ts';
 import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
+import { loadWeatheringInputs, unitsPerMetre } from '../weathering/weatheringInputs.ts';
 import type { Layers } from './corrosion.ts';
 import { layerColours } from './layerColour.ts';
-import { defaultPatinaOptions, runPatina, unitsPerMetre, type PatinaInputs, type PatinaOptions, type PatinaYear } from './patinaYears.ts';
+import { defaultPatinaOptions, runPatina, type PatinaOptions, type PatinaYear } from './patinaYears.ts';
 
 const LAYERS: ReadonlyArray<readonly [keyof Layers, string]> = [
   ['oxide', 'Oxide'], ['green', 'Green patina'], ['carriedGreen', 'Green left by water'], ['soot', 'Soot'],
@@ -27,7 +26,7 @@ export interface PatinaView {
  * the cache is too coarse for the width asked for.
  */
 export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partial<PatinaOptions>): Promise<PatinaView> {
-  const inputs = await loadPatinaInputs(cache);
+  const inputs = await loadWeatheringInputs(cache);
   const { count, spacing, positions } = inputs;
   const options: PatinaOptions = { ...defaultPatinaOptions, ...given };
   const metresPerSpacing = spacing / unitsPerMetre(positions, count, options.realHeightMetres);
@@ -51,21 +50,4 @@ export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partia
     }],
   ]);
   return { options, attributes, current: () => last, update() { last = run(); } };
-}
-
-/** Everything a yearly run needs from a cache, except the flow graph. */
-export async function loadPatinaInputs(cache: Cache): Promise<Omit<PatinaInputs, 'graph'>> {
-  const [positions, normals, areas, skyVisibility, calmRain, windRain] = await Promise.all([
-    cache.load(q.surfelPositions, 'float32'),
-    cache.load(q.surfelNormals, 'float32'),
-    cache.load(q.surfelAreas, 'float32'),
-    cache.load(rainQuantityNames.skyVisibility, 'float32'),
-    cache.load(rainQuantityNames.calmRainFlux, 'float32'),
-    cache.load(rainQuantityNames.rainFlux, 'float32'),
-  ]);
-  const count = cache.manifest.surfelCount;
-  return {
-    count, positions, normals, areas, spacing: cache.manifest.spacing,
-    skyVisibility, calmRain, windRain, directions: windRain.length / count,
-  };
 }

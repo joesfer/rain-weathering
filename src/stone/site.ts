@@ -1,8 +1,7 @@
-import type { FlowGraph } from '../flow/flowGraph.ts';
 import { routeRain } from '../flow/routing.ts';
-import { meanRain, unitsPerMetre } from '../patina/patinaYears.ts';
-import { smoothNoise } from '../patina/rivulets.ts';
+import { clamp, smoothNoise } from '../noise.ts';
 import { surfelsWithin, type SurfelLists } from '../surfels/surfelsWithin.ts';
+import { meanRain, unitsPerMetre, type WeatheringInputs } from '../weathering/weatheringInputs.ts';
 
 /**
  * What growth on a stone in a forest depends on, for every surfel: how much
@@ -36,22 +35,6 @@ export const shades: Readonly<Record<ShadeName, Shade>> = {
   /** An exposed garden wall in England: as much wind as the copper gets, and rain on 135 days a year (Met Office, 1991-2020). */
   open: { dryingPerDay: 0.8, skyShare: 0.8, windShare: 0.5, daysBetweenShowers: 2.75, mats: false },
 };
-
-export interface StoneInputs {
-  readonly count: number;
-  readonly positions: Float32Array;
-  readonly normals: Float32Array;
-  readonly areas: Float32Array;
-  readonly spacing: number;
-  readonly graph: FlowGraph;
-  /** Share of the sky each surfel sees, 0 to 1. */
-  readonly skyVisibility: ArrayLike<number>;
-  /** Calm rain per unit area per unit intensity, one per surfel. */
-  readonly calmRain: ArrayLike<number>;
-  /** Wind-driven rain per unit area, `directions` values per surfel, surfel after surfel. */
-  readonly windRain?: ArrayLike<number>;
-  readonly directions?: number;
-}
 
 export interface Site {
   readonly count: number;
@@ -97,7 +80,7 @@ const HUMID_AIR = 0.12;
 const RISING_DAMP_METRES = 0.12;
 const NEIGHBOURHOOD_METRES = 0.02;
 
-export function surveySite(inputs: StoneInputs, realHeightMetres: number, shade: Shade): Site {
+export function surveySite(inputs: WeatheringInputs, realHeightMetres: number, shade: Shade): Site {
   const { count, positions: p, normals: n, areas, spacing, graph, skyVisibility } = inputs;
   const scale = unitsPerMetre(p, count, realHeightMetres);
   const near = surfelsWithin(p, n, count, 2.2 * spacing);
@@ -160,12 +143,4 @@ export function averageOver(values: ArrayLike<number>, areas: Float32Array, { of
     out[i] = sum / weight;
   }
   return out;
-}
-
-export const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(high, x));
-
-/** 0 below `from`, 1 above `to`, and a smooth step in between. */
-export function smoothstep(from: number, to: number, x: number): number {
-  const t = clamp((x - from) / (to - from), 0, 1);
-  return t * t * (3 - 2 * t);
 }

@@ -1,7 +1,9 @@
+import { smoothstep } from '../noise.ts';
 import { createRandom } from '../random.ts';
+import type { WeatheringInputs } from '../weathering/weatheringInputs.ts';
 import { growLichen, lichenKinds } from './lichen.ts';
 import { growMoss } from './moss.ts';
-import { averageOver, shades, smoothstep, surveySite, type Shade, type Site, type StoneInputs } from './site.ts';
+import { averageOver, shades, surveySite, type Shade, type Site } from './site.ts';
 
 /**
  * A stone left standing in a damp forest: moss, lichen, and the weathering of
@@ -69,7 +71,7 @@ const CLEAN_YEARS = 12;
 /** Years before lichen shows again on stone that moss has left. */
 const LICHEN_RETURNS = 10;
 
-export function weatherStone(inputs: StoneInputs, options: StoneOptions = defaultStoneOptions): ForestStone {
+export function weatherStone(inputs: WeatheringInputs, options: StoneOptions = defaultStoneOptions): ForestStone {
   const { years } = options;
   if (!(years >= 1)) throw new Error(`a forest stone needs at least 1 year, got ${years}`);
   const site = surveySite(inputs, options.realHeightMetres, options.shade);

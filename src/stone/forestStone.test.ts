@@ -4,15 +4,16 @@ import { buildFlowGraph, prepareFlowSurface } from '../flow/flowGraph.ts';
 import { createSphere } from '../mesh/sanityScenes.ts';
 import { buildNeighbourGraph, NEIGHBOUR_RADIUS_IN_SPACINGS } from '../surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../surfels/sampling.ts';
+import type { WeatheringInputs } from '../weathering/weatheringInputs.ts';
 import { defaultStoneOptions, LOOK_COMPONENTS, stoneLook, weatherStone, type ForestStone, type StoneOptions } from './forestStone.ts';
 import { growLichen, lichenKinds } from './lichen.ts';
 import { createRandom } from '../random.ts';
 import { growMoss, mossSuits, THICKEST } from './moss.ts';
-import { shades, type Site, type StoneInputs } from './site.ts';
+import { shades, type Site } from './site.ts';
 
 /** A ball, open to the sky: rain and light depend only on how far each surfel faces up. */
-const balls = new Map<number, StoneInputs>();
-function ball(spacing: number): StoneInputs {
+const balls = new Map<number, WeatheringInputs>();
+function ball(spacing: number): WeatheringInputs {
   let inputs = balls.get(spacing);
   if (!inputs) {
     const mesh = createSphere();

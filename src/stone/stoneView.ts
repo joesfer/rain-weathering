@@ -1,9 +1,9 @@
 import type { Cache } from '../cache/readCache.ts';
 import type { FlowView } from '../flow/flowView.ts';
-import { loadPatinaInputs } from '../patina/patinaView.ts';
 import { linearMapping } from '../viewer/colourMapping.ts';
 import type { StoneSurface } from '../viewer/stonePass.ts';
 import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
+import { loadWeatheringInputs } from '../weathering/weatheringInputs.ts';
 import { defaultStoneOptions, stoneLook, weatherStone, type ForestStone, type StoneOptions } from './forestStone.ts';
 
 export interface StoneView {
@@ -17,7 +17,7 @@ export interface StoneView {
 
 /** Grows a forest stone over a cache's flow graph for the page. Options not given keep their defaults. */
 export async function loadStoneView(cache: Cache, flow: FlowView, given: Partial<StoneOptions>): Promise<StoneView> {
-  const inputs = await loadPatinaInputs(cache);
+  const inputs = await loadWeatheringInputs(cache);
   const options: StoneOptions = { ...defaultStoneOptions, ...given };
   let stone: ForestStone;
   let surface: StoneSurface;
