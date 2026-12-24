@@ -214,7 +214,7 @@ b.append(t(hx+86,hy-58,'search 2s around the hit',size=12))
 b.append(t(40,388,'Landing (ringed): the nearest surfel to the hit that faces the same way as the hit triangle and lies lower than the source.',size=12))
 b.append(t(src[0]+12,src[1]+60,'ray straight down',fill=BLUE,size=12))
 b.append(t(40,30,'Drip landing: a ray down from a surfel facing sideways or down',weight=500))
-b.append(t(40,408,'If none lies within 2s, the search widens to 4s, 8s, 16s, then all surfels. Computed once per surfel, stored in the cache.',size=12))
+b.append(t(40,408,'If none lies within 2s, the drop has hit the inside of a closed solid, and its water leaves the mesh.',size=12))
 save('Drip landing.svg',svg(W,H,''.join(b),'Drip landing'))
 
 # 6. Flow partition by slope
@@ -243,6 +243,31 @@ b+=panel(400,190,[0.2,0.45,0.9,1.05,1.1,0.6],'Steep: water gathers into a thread
 b.append(t(40,395,'Heights of a surfel (centre) and six neighbours one unit away horizontally; width = share of the water.',size=12))
 b.append(t(40,415,'Share ∝ (tan β_i)^p, tan β_i = drop / horizontal distance, p = 1.1 + 8.9·min(steepest tan β, 1). Higher neighbours get nothing.',size=12))
 save('Flow partition by slope.svg',svg(W,H,''.join(b),'Flow partition by slope'))
+
+# 6b. Downhill routing: two neighbours either side of the downhill direction
+W,H=760,440; b=[]
+def downhill_panel(ox,title,caption,single):
+    out=[t(ox,30,title,weight=500)]
+    cx,cy=ox+140,150; g=math.radians(82)   # downhill direction on the page, y down
+    lower=[(28,104),(66,112),(127,100),(168,108)]; higher=[(228,104),(300,110)]
+    left=min((a for a,_ in lower if a>=82)); right=max((a for a,_ in lower if a<82))
+    share={left:(82-right)/(left-right),right:(left-82)/(left-right)}
+    for a,r in lower+higher:
+        x,y=cx+r*math.cos(math.radians(a)),cy+r*math.sin(math.radians(a))
+        s=share.get(a,0)
+        if single and s: s=1 if s>0.5 else 0
+        if s: out.append(line(cx,cy,x,y,c=BLUE,w=1+16*s,op=0.85)); out.append(t(x+(14 if a<82 else -14),y+22,f'{s:.0%}','start' if a<82 else 'end',size=12))
+        else: out.append(line(cx,cy,x,y,c=INK,w=1,dash='3 3',op=0.6))
+        out.append(circ(x,y,5,fill=TEAL if (a,r) in lower else INK))
+    out.append(line(cx,cy,cx+150*math.cos(g),cy+150*math.sin(g),c=CORAL,w=1.6,arrow=True))
+    out.append(t(cx+150*math.cos(g)+6,cy+150*math.sin(g)+14,'downhill','middle',size=12,fill=CORAL))
+    out.append(circ(cx,cy,7,fill=TEAL,stroke='#fff',w=1.5))
+    for k,c in enumerate(caption): out.append(t(ox,350+18*k,c,size=12))
+    return out
+b+=downhill_panel(40,'Averaged water: split between two neighbours',['The two lower neighbours either side of the','downhill direction share the water, the closer','one in angle taking more.'],False)
+b+=downhill_panel(420,'Rivulets: all of it to one neighbour',['One neighbour takes everything: the one that','best corrects how far the path has strayed','from its wanted direction so far.'],True)
+b.append(circ(44,420,5,fill=TEAL)); b.append(t(56,424,'lower neighbour',size=12)); b.append(circ(174,420,5,fill=INK)); b.append(t(186,424,'higher neighbour: takes nothing',size=12))
+save('Downhill routing and rivulets.svg',svg(W,H,''.join(b),'Downhill routing and rivulets'))
 
 # 7. Crease crossing and low points
 W,H=800,470; b=[]
