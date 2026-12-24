@@ -21,7 +21,7 @@ import { loadPatinaView } from '../patina/patinaView.ts';
 import { loadStoneView } from '../stone/stoneView.ts';
 import { shades, type ShadeName } from '../stone/site.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
-import { describeMapping, valueComponents } from './colourMapping.ts';
+import { describeMapping, valueComponents, type MappedValues } from './colourMapping.ts';
 import { createControls } from './controls.ts';
 import { DEFAULT_KERNEL_RADIUS_IN_SPACINGS } from './fieldKernel.ts';
 import { uploadMesh } from './gbufferPass.ts';
@@ -132,18 +132,20 @@ async function main(): Promise<void> {
     renderer.surfels.setGrid(buildLookupGrid(surfels.positions, surfels.normals, inSpacings * spacing));
     state.radiusInSpacings = inSpacings;
   };
+  // The shown quantity's values, kept because some take tens of milliseconds
+  // to compute and every redraw needs their mapping for the caption.
+  let shown: MappedValues;
   const uploadValues = () => {
-    const { values, mapping } = attributes.get(state.quantity)!.values();
-    renderer.surfels.setValues(values, valueComponents(mapping), mapping);
+    shown = attributes.get(state.quantity)!.values();
+    renderer.surfels.setValues(shown.values, valueComponents(shown.mapping), shown.mapping);
     renderer.stone = state.quantity === 'stone' ? stone?.surface() : undefined;
     vertexTransferStale = true;
   };
   const refreshDebugViews = () => {
     if (showing('vertexTransfer') && vertexTransferStale) {
-      const mapped = attributes.get(state.quantity)!.values();
-      const components = valueComponents(mapped.mapping);
+      const components = valueComponents(shown.mapping);
       const grid = renderer.surfels.grid;
-      renderer.vertexTransfer.update(grid, reorderValues(grid, mapped.values, components), mapped, components);
+      renderer.vertexTransfer.update(grid, reorderValues(grid, shown.values, components), shown, components);
       vertexTransferStale = false;
     }
     if (showing('flowLines') && flowLinesStale && flow && renderer.flowLines) {
@@ -218,14 +220,13 @@ async function main(): Promise<void> {
     return mode === 'debug' ? `debug ${debugLabels[debugView].toLowerCase()}` : mode;
   };
   const caption = () => {
-    const { mapping } = attributes.get(state.quantity)!.values();
-    const shown = showing('flowLines')
+    const title = showing('flowLines')
       ? 'Flow graph edges (opacity by water carried, log scale over four decades; drips in orange)'
       : renderer.stone && state.display.mode === 'field'
         ? attributes.get(state.quantity)!.label
-        : `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)}), ${describeDisplay()}`;
+        : `${attributes.get(state.quantity)!.label} (${describeMapping(shown.mapping)}), ${describeDisplay()}`;
     const lines = [
-      shown,
+      title,
       `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${spacing}; `
         + `kernel radius ${state.radiusInSpacings} spacings (${(state.radiusInSpacings * spacing).toPrecision(3)})`,
     ];
