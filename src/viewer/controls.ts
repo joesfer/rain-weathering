@@ -18,6 +18,15 @@ export interface ControlsOptions {
   readonly caches: readonly string[];
   readonly cache: string;
   readonly radiusInSpacings: number;
+  /** Present when the cache has flow, which every material needs. */
+  readonly material?: {
+    readonly choices: readonly Choice[];
+    readonly value: string;
+    /** The years the chosen material has weathered. */
+    readonly years?: number;
+    /** The chosen material's own settings. */
+    readonly settings: ReadonlyArray<{ readonly param: string; readonly label: string; readonly choices: readonly Choice[]; readonly value: string }>;
+  };
   /** Present when the cache has flow. */
   readonly flow?: { readonly routing: string; readonly dripThresholdDegrees: number };
 }
@@ -28,6 +37,10 @@ export interface ControlsHandlers {
   debugView(value: string): void;
   quantity(value: string): void;
   radius(inSpacings: number): void;
+  /** Chooses a material, or none for an empty string. */
+  material(value: string): void;
+  materialYears(years: number): void;
+  materialSetting(param: string, value: string): void;
   routing(mode: string): void;
   dripThreshold(degrees: number): void;
   view(name: FixedView): void;
@@ -92,6 +105,9 @@ function button(text: string, onClick: () => void): HTMLButtonElement {
   return b;
 }
 
+/** The end of the years slider, unless the URL asks for more. */
+const MOST_YEARS = 150;
+
 export function createControls(root: HTMLElement, options: ControlsOptions, on: ControlsHandlers, spacing: number): Controls {
   const panel = element('div', 'panel');
   panel.hidden = true;
@@ -120,6 +136,20 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
     more.classList.toggle('active', !panel.hidden);
   });
   bar.append(segments, quantity, more);
+
+  if (options.material) {
+    const { choices, value, years, settings } = options.material;
+    const children: HTMLElement[] = [select(choices, value, on.material)];
+    if (years !== undefined) {
+      children.push(slider((y) => `Years: ${y}`, { min: 1, max: Math.max(MOST_YEARS, years), step: 1, value: Math.max(1, Math.round(years)) }, on.materialYears));
+    }
+    for (const setting of settings) {
+      const s = select(setting.choices, setting.value, (v) => on.materialSetting(setting.param, v));
+      s.setAttribute('aria-label', setting.label);
+      children.push(s);
+    }
+    panel.append(section('Material', ...children));
+  }
 
   panel.append(section('Debug view', select(options.debugViews, options.debugView, on.debugView)));
 

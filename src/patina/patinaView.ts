@@ -1,35 +1,43 @@
-import { surfelQuantityNames as q } from '../cache/format.ts';
 import type { Cache } from '../cache/readCache.ts';
 import type { FlowView } from '../flow/flowView.ts';
-import { rainQuantityNames } from '../rain/rainQuantities.ts';
 import { linearMapping, logMapping } from '../viewer/colourMapping.ts';
+import type { Material, MaterialView } from '../viewer/materialView.ts';
 import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
-import type { Layers } from './corrosion.ts';
+import { given, numberParam } from '../viewer/urlParams.ts';
+import { loadWeatheringInputs, unitsPerMetre } from '../weathering/weatheringInputs.ts';
+import { defaultCorrosionRates, type Layers } from './corrosion.ts';
 import { layerColours } from './layerColour.ts';
-import { defaultPatinaOptions, runPatina, unitsPerMetre, type PatinaInputs, type PatinaOptions, type PatinaYear } from './patinaYears.ts';
+import { defaultPatinaOptions, runPatina, type PatinaOptions } from './patinaYears.ts';
 
 const LAYERS: ReadonlyArray<readonly [keyof Layers, string]> = [
   ['oxide', 'Oxide'], ['green', 'Green patina'], ['carriedGreen', 'Green left by water'], ['soot', 'Soot'],
 ];
 
-export interface PatinaView {
-  readonly options: PatinaOptions;
-  /** The last year of the latest run. */
-  current(): PatinaYear;
-  /** Reruns the years over the flow view's current graph, after a routing or drip change. */
-  update(): void;
-  readonly attributes: ReadonlyMap<string, SurfelAttribute>;
-}
-
 /**
- * Runs the patina years over a cache's flow graph for the page. Options not
- * given keep their defaults; a rivulet is widened to one surfel spacing where
- * the cache is too coarse for the width asked for.
+ * Runs the patina years over a cache's flow graph for the page.
+ *
+ * `patina=<years>` builds it up for that many whole years; `height` (real
+ * height in metres), `width` (rivulet width in metres), `wander` (degrees),
+ * `shift` (years for the rivulets to shift), `soot` (µm settling per year),
+ * `uneven` (0 for even metal) and `seed` override the defaults. A rivulet is
+ * widened to one surfel spacing where the cache is too coarse for its width.
  */
-export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partial<PatinaOptions>): Promise<PatinaView> {
-  const inputs = await loadPatinaInputs(cache);
+async function loadPatinaView(cache: Cache, flow: FlowView, params: URLSearchParams): Promise<MaterialView | null> {
+  const years = Number(params.get('patina'));
+  if (!(years > 0)) return null;
+  const number = (name: string) => numberParam(params, name);
+  const soot = number('soot');
+  const options: PatinaOptions = {
+    ...defaultPatinaOptions,
+    ...given<Partial<PatinaOptions>>({
+      years, realHeightMetres: number('height'), rivuletWidthMetres: number('width'), wanderDegrees: number('wander'),
+      yearsToShift: number('shift'), unevenness: number('uneven'), seed: number('seed'),
+      rates: soot === undefined ? undefined : { ...defaultCorrosionRates, soot },
+    }),
+  };
+  console.info('patina options', options);
+  const inputs = await loadWeatheringInputs(cache);
   const { count, spacing, positions } = inputs;
-  const options: PatinaOptions = { ...defaultPatinaOptions, ...given };
   const metresPerSpacing = spacing / unitsPerMetre(positions, count, options.realHeightMetres);
   if (options.rivuletWidthMetres < 2 * metresPerSpacing) {
     console.info(`patina: surfels are ${(1000 * metresPerSpacing).toFixed(1)} mm apart, more than half the ${(1000 * options.rivuletWidthMetres).toFixed(1)} mm rivulet width, so the number of tracks depends on the sampling`);
@@ -50,22 +58,9 @@ export async function loadPatinaView(cache: Cache, flow: FlowView, given: Partia
       },
     }],
   ]);
-  return { options, attributes, current: () => last, update() { last = run(); } };
+  return { attributes, initialAttribute: 'patinaColour', water: () => last, update() { last = run(); } };
 }
 
-/** Everything a yearly run needs from a cache, except the flow graph. */
-export async function loadPatinaInputs(cache: Cache): Promise<Omit<PatinaInputs, 'graph'>> {
-  const [positions, normals, areas, skyVisibility, calmRain, windRain] = await Promise.all([
-    cache.load(q.surfelPositions, 'float32'),
-    cache.load(q.surfelNormals, 'float32'),
-    cache.load(q.surfelAreas, 'float32'),
-    cache.load(rainQuantityNames.skyVisibility, 'float32'),
-    cache.load(rainQuantityNames.calmRainFlux, 'float32'),
-    cache.load(rainQuantityNames.rainFlux, 'float32'),
-  ]);
-  const count = cache.manifest.surfelCount;
-  return {
-    count, positions, normals, areas, spacing: cache.manifest.spacing,
-    skyVisibility, calmRain, windRain, directions: windRain.length / count,
-  };
-}
+export const metalPatina: Material = {
+  param: 'patina', label: 'Metal patina', initialYears: defaultPatinaOptions.years, choices: [], load: loadPatinaView,
+};

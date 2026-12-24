@@ -207,6 +207,8 @@ WebGPU needs a secure context: localhost, or HTTPS through `tailscale serve` fro
 
 Each attribute (`src/viewer/surfelAttributes.ts`, `src/rain/rainAttributes.ts`, `src/flow/flowView.ts`) gives its per-surfel values and a colour mapping (`src/viewer/colourMapping.ts`): viridis over the value range for scalars, log-viridis over six decades for accumulated flow, x, y, z as red, green, blue for normals, and fixed colours for the drip-point categories. Values are interpolated first and mapped to colour afterwards, on the GPU by the same mapping in WGSL (`colourMappingShader.ts`).
 
+A **material** (metal patina, forest stone) is a function from the same inputs (`src/weathering/weatheringInputs.ts`: surfels, flow graph, sky visibility, rain) to values per surfel. The page knows it only as a `MaterialView` (`src/viewer/materialView.ts`): the quantities it adds to the picker, how to weather it again after a flow change, and, where it needs them, its own water for the flow lines and its own surface pass. To add one, export a `Material` (its URL parameter, menu entries and loader) and list it in `MATERIALS` in `src/viewer/main.ts`.
+
 ### The field
 
 At a surface point x with normal n the field is
@@ -215,7 +217,7 @@ f(x) = Σ w(|x − sᵢ|) aᵢ / Σ w(|x − sᵢ|)
 
 over the surfels sᵢ within the kernel radius R that are on the same side of the surface as n (the same rule as the neighbour graph), with the Wendland kernel w(r) = (1 − r/R)⁴ (4r/R + 1). R defaults to two spacings. A normalised kernel sum reproduces a constant field exactly and a linear one to within a fraction of a spacing of position. Categorical quantities (drip points) can't be blended, so they take the nearest same-side surfel's value instead: each surfel's patch of surface shows its category.
 
-`src/viewer/fieldKernel.ts` evaluates it on the CPU, as the reference.
+`src/viewer/fieldKernel.ts` evaluates it on the CPU, as the reference. `src/viewer/surfelKernelShader.ts` holds the same sum in WGSL, once for every pass that needs it.
 
 **Lookup grid** (`lookupGrid.ts`): a dense grid over the surfels' bounding box, with cells R wide, so every surfel within R of a point lies in its cell or one of the 26 around it. The surfels are counting-sorted by cell, with one offset per cell (cell c holds sorted surfels `cellStart[c]` to `cellStart[c + 1]`), and positions, normals and values are reordered to match. It is built on load and again only when R changes; changing the quantity uploads only the values. The page refuses a grid whose offsets would exceed 100 MB.
 
@@ -230,7 +232,7 @@ Evaluating the field in the mesh's own fragment shader would repeat the lookup f
 
 ### Controls
 
-One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
+One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the material with its years and settings (changing one reloads the page, and only the chosen material runs), the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
 
 URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Patina](#patina)). `stone=40` shows 40 years as stone in a forest (see [Forest stone](#forest-stone)).
 

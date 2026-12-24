@@ -1,24 +1,35 @@
 import type { Cache } from '../cache/readCache.ts';
 import type { FlowView } from '../flow/flowView.ts';
-import { loadPatinaInputs } from '../patina/patinaView.ts';
 import { linearMapping } from '../viewer/colourMapping.ts';
+import type { Material, MaterialView } from '../viewer/materialView.ts';
 import type { StoneSurface } from '../viewer/stonePass.ts';
 import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
+import { given, numberParam, pick } from '../viewer/urlParams.ts';
+import { loadWeatheringInputs } from '../weathering/weatheringInputs.ts';
 import { defaultStoneOptions, stoneLook, weatherStone, type ForestStone, type StoneOptions } from './forestStone.ts';
+import { shades, type ShadeName } from './site.ts';
 
-export interface StoneView {
-  readonly options: StoneOptions;
-  /** The stone as the page draws it, new after each update. */
-  surface(): StoneSurface;
-  /** Grows the stone again over the flow view's current graph, after a routing or drip change. */
-  update(): void;
-  readonly attributes: ReadonlyMap<string, SurfelAttribute>;
-}
+const DEFAULT_SHADE: ShadeName = 'half';
 
-/** Grows a forest stone over a cache's flow graph for the page. Options not given keep their defaults. */
-export async function loadStoneView(cache: Cache, flow: FlowView, given: Partial<StoneOptions>): Promise<StoneView> {
-  const inputs = await loadPatinaInputs(cache);
-  const options: StoneOptions = { ...defaultStoneOptions, ...given };
+/**
+ * Grows a forest stone over a cache's flow graph for the page.
+ *
+ * `stone=<years>` grows moss and lichen for that many whole years; `shade`
+ * (`half`, `damp` or `open`), `height` (real height in metres) and `seed`
+ * override the defaults.
+ */
+async function loadStoneView(cache: Cache, flow: FlowView, params: URLSearchParams): Promise<MaterialView | null> {
+  const years = Math.round(Number(params.get('stone')));
+  if (!(years > 0)) return null;
+  const options: StoneOptions = {
+    ...defaultStoneOptions,
+    ...given<Partial<StoneOptions>>({
+      years, shade: shades[pick(params.get('shade'), Object.keys(shades) as ShadeName[], DEFAULT_SHADE)],
+      realHeightMetres: numberParam(params, 'height'), seed: numberParam(params, 'seed'),
+    }),
+  };
+  console.info('forest stone options', options);
+  const inputs = await loadWeatheringInputs(cache);
   let stone: ForestStone;
   let surface: StoneSurface;
   const update = () => {
@@ -31,8 +42,8 @@ export async function loadStoneView(cache: Cache, flow: FlowView, given: Partial
   });
   const after = `after ${options.years} years`;
   return {
-    options,
-    surface: () => surface,
+    initialAttribute: 'stone',
+    surface: { attribute: 'stone', current: () => surface },
     update,
     attributes: new Map([
       // The stone itself is drawn by its own pass; the surfel and debug views show its moss.
@@ -46,3 +57,12 @@ export async function loadStoneView(cache: Cache, flow: FlowView, given: Partial
     ]),
   };
 }
+
+export const forestStone: Material = {
+  param: 'stone', label: 'Forest stone', initialYears: defaultStoneOptions.years,
+  choices: [{
+    param: 'shade', label: 'Shade', initial: DEFAULT_SHADE,
+    choices: [{ value: 'half', label: 'Half shade' }, { value: 'damp', label: 'Damp shade' }, { value: 'open', label: 'Open' }] satisfies { value: ShadeName; label: string }[],
+  }],
+  load: loadStoneView,
+};

@@ -1,9 +1,11 @@
 import { SurfelFate, type FlowGraph } from '../flow/flowGraph.ts';
 import { routeRain, type RoutedWater } from '../flow/routing.ts';
+import { smoothNoise } from '../noise.ts';
 import { surfelsWithin } from '../surfels/surfelsWithin.ts';
+import { meanRain, unitsPerMetre, type WeatheringInputs } from '../weathering/weatheringInputs.ts';
 import { carryDown } from './carry.ts';
 import { bareMetal, corrodeOneYear, defaultCorrosionRates, sootSettling, washing, type CorrosionRates, type Layers } from './corrosion.ts';
-import { prepareRivulets, smoothNoise } from './rivulets.ts';
+import { prepareRivulets } from './rivulets.ts';
 
 /**
  * Patina that builds up over simulated years, starting from bare metal.
@@ -99,22 +101,6 @@ const HANGING_OR_STANDING_DRYING = 0.2;
  */
 const GREEN_PER_COPPER = 1 / (0.562 * 3.97);
 
-export interface PatinaInputs {
-  readonly count: number;
-  readonly positions: Float32Array;
-  readonly normals: Float32Array;
-  readonly areas: Float32Array;
-  readonly spacing: number;
-  readonly graph: FlowGraph;
-  /** Share of the sky each surfel sees, 0 to 1. */
-  readonly skyVisibility: ArrayLike<number>;
-  /** Calm rain per unit area per unit intensity, one per surfel. */
-  readonly calmRain: ArrayLike<number>;
-  /** Wind-driven rain per unit area, `directions` values per surfel, surfel after surfel. */
-  readonly windRain?: ArrayLike<number>;
-  readonly directions?: number;
-}
-
 /** The state after a year. The run keeps updating `layers`, so copy what must outlast the call. */
 export interface PatinaYear {
   readonly year: number;
@@ -129,22 +115,11 @@ export interface PatinaYear {
   readonly routed: RoutedWater;
 }
 
-/** Model units per metre, from the model's bounding box height and its real height. */
-export function unitsPerMetre(positions: Float32Array, count: number, realHeightMetres: number): number {
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < count; i++) {
-    const y = positions[3 * i + 1];
-    if (y < lo) lo = y;
-    if (y > hi) hi = y;
-  }
-  return (hi - lo) / realHeightMetres;
-}
-
 /**
  * Runs the patina for `options.years` years and calls `onYear` after each.
  * Returns the last year.
  */
-export function runPatina(inputs: PatinaInputs, options: PatinaOptions = defaultPatinaOptions, onYear?: (year: PatinaYear) => void): PatinaYear {
+export function runPatina(inputs: WeatheringInputs, options: PatinaOptions = defaultPatinaOptions, onYear?: (year: PatinaYear) => void): PatinaYear {
   const { count, positions, normals, areas, spacing, skyVisibility } = inputs;
   if (!(options.years >= 1)) throw new Error(`patina needs at least 1 year, got ${options.years}`);
   if (!(options.yearsToShift > 0)) throw new Error(`the rivulets need a positive time to shift, got ${options.yearsToShift}`);
@@ -195,18 +170,6 @@ export function runPatina(inputs: PatinaInputs, options: PatinaOptions = default
     onYear?.(last);
   }
   return last;
-}
-
-/** Rain landing on each surfel per unit area: calm rain, and wind-driven rain averaged over its directions. */
-export function meanRain({ count, calmRain, windRain, directions = 0 }: PatinaInputs, windShare: number): Float64Array {
-  const landed = Float64Array.from(calmRain);
-  if (windRain === undefined || directions === 0) return landed;
-  for (let i = 0; i < count; i++) {
-    let wind = 0;
-    for (let d = 0; d < directions; d++) wind += windRain[i * directions + d];
-    landed[i] = (1 - windShare) * calmRain[i] + (windShare * wind) / directions;
-  }
-  return landed;
 }
 
 const PATCH_SIZES = 5;

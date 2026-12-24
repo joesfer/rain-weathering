@@ -1,11 +1,11 @@
 import { LOOK_COMPONENTS } from '../stone/forestStone.ts';
-import { SAME_SIDE_MIN_DOT } from '../surfels/surfels.ts';
 import { COLOUR_MAPPING_WGSL } from './colourMappingShader.ts';
 import { BACKGROUND, FRAME_WGSL, type FrameUniforms } from './frameUniforms.ts';
 import { DEPTH_FORMAT, drawMesh, MESH_VERTEX_LAYOUT, type GBuffer, type MeshBuffers } from './gbufferPass.ts';
 import { createBufferWith } from './gpuContext.ts';
 import { reorderValues, type LookupGrid } from './lookupGrid.ts';
 import type { SurfelBuffers } from './surfelBuffers.ts';
+import { forEachSurfelInReach, WENDLAND_WGSL } from './surfelKernelShader.ts';
 import { transferToVertices } from './vertexTransfer.ts';
 
 /**
@@ -41,6 +41,7 @@ export interface StoneSurface {
 const SHADER = /* wgsl */ `
 ${FRAME_WGSL}
 ${COLOUR_MAPPING_WGSL}
+${WENDLAND_WGSL}
 
 struct Stone {
   origin: vec3f,
@@ -110,29 +111,12 @@ struct Sample {
 
 // The Field pass's sum over the surfels around x, for all the values at once.
 fn evaluate(x: vec3f, n: vec3f) -> Sample {
-  let radius = stone.cellSize;
-  let cell = vec3i(floor((x - stone.origin) / radius));
-  let low = max(cell - 1, vec3i(0));
-  let high = min(cell + 1, stone.dims - 1);
   var sum = mat4x4f();
   var total = 0.0;
-  for (var iz = low.z; iz <= high.z; iz++) {
-    for (var iy = low.y; iy <= high.y; iy++) {
-      if (low.x > high.x) { continue; }
-      let row = stone.dims.x * (iy + stone.dims.y * iz);
-      let end = cellStart[row + high.x + 1];
-      for (var k = cellStart[row + low.x]; k < end; k++) {
-        let d = surfelPositions[k].xyz - x;
-        let d2 = dot(d, d);
-        if (d2 >= radius * radius || dot(surfelNormals[k].xyz, n) < ${SAME_SIDE_MIN_DOT}) { continue; }
-        let q = sqrt(d2) / radius;
-        let a = 1.0 - q;
-        let w = a * a * a * a * (4.0 * q + 1.0);
+  ${forEachSurfelInReach('stone', `
+        let w = wendland(d2, radius);
         total += w;
-        sum += w * surfelLooks[k];
-      }
-    }
-  }
+        sum += w * surfelLooks[k];`)}
   sum *= 1.0 / max(total, 1e-20);
   let a = sum[0];
   let b = sum[1];

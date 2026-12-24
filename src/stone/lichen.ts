@@ -1,5 +1,6 @@
+import { clamp, smoothstep } from '../noise.ts';
 import type { Random } from '../random.ts';
-import { clamp, smoothstep, type Site } from './site.ts';
+import type { Site } from './site.ts';
 import { TimeQueue } from './timeQueue.ts';
 
 /**
