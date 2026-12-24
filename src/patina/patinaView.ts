@@ -1,5 +1,7 @@
+import type { Cache } from '../cache/readCache.ts';
+import type { FlowView } from '../flow/flowView.ts';
 import { linearMapping, logMapping } from '../viewer/colourMapping.ts';
-import type { LoadMaterial } from '../viewer/materialView.ts';
+import type { Material, MaterialView } from '../viewer/materialView.ts';
 import type { SurfelAttribute } from '../viewer/surfelAttributes.ts';
 import { given, numberParam } from '../viewer/urlParams.ts';
 import { loadWeatheringInputs, unitsPerMetre } from '../weathering/weatheringInputs.ts';
@@ -20,7 +22,7 @@ const LAYERS: ReadonlyArray<readonly [keyof Layers, string]> = [
  * `uneven` (0 for even metal) and `seed` override the defaults. A rivulet is
  * widened to one surfel spacing where the cache is too coarse for its width.
  */
-export const loadPatinaView: LoadMaterial = async (cache, flow, params) => {
+async function loadPatinaView(cache: Cache, flow: FlowView, params: URLSearchParams): Promise<MaterialView | null> {
   const years = Number(params.get('patina'));
   if (!(years > 0)) return null;
   const number = (name: string) => numberParam(params, name);
@@ -57,4 +59,8 @@ export const loadPatinaView: LoadMaterial = async (cache, flow, params) => {
     }],
   ]);
   return { attributes, initialAttribute: 'patinaColour', water: () => last, update() { last = run(); } };
+}
+
+export const metalPatina: Material = {
+  param: 'patina', label: 'Metal patina', initialYears: defaultPatinaOptions.years, choices: [], load: loadPatinaView,
 };

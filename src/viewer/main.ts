@@ -8,7 +8,8 @@
  * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
  * spacings), `view` (`front`, `side` or `threeQuarter`) and `routing`
  * (`downhill`, `adaptive`, `multiple` or `single`). `patina` and `stone`, with
- * their own parameters, are described at `loadPatinaView` and `loadStoneView`.
+ * their own parameters, are described in `patina/patinaView.ts` and
+ * `stone/stoneView.ts`.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -16,8 +17,8 @@ import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import type { RoutingMode } from '../flow/flowGraph.ts';
 import { loadFlowView } from '../flow/flowView.ts';
-import { loadPatinaView } from '../patina/patinaView.ts';
-import { loadStoneView } from '../stone/stoneView.ts';
+import { metalPatina } from '../patina/patinaView.ts';
+import { forestStone } from '../stone/stoneView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents, type MappedValues } from './colourMapping.ts';
 import { createControls } from './controls.ts';
@@ -25,7 +26,7 @@ import { DEFAULT_KERNEL_RADIUS_IN_SPACINGS } from './fieldKernel.ts';
 import { uploadMesh } from './gbufferPass.ts';
 import { createGpuContext, ViewerError } from './gpuContext.ts';
 import { buildLookupGrid, reorderValues } from './lookupGrid.ts';
-import type { LoadMaterial, MaterialView } from './materialView.ts';
+import type { Material, MaterialView } from './materialView.ts';
 import { encodeFrameCopy, savePng } from './pngExport.ts';
 import { Renderer, type DebugView, type DisplayChoice, type DisplayMode } from './renderer.ts';
 import { loadSurfels } from './surfelAttributes.ts';
@@ -34,8 +35,8 @@ import { pick } from './urlParams.ts';
 const DISPLAY_MODES: readonly DisplayMode[] = ['field', 'surfels', 'debug'];
 const DEBUG_VIEWS: readonly DebugView[] = ['points', 'vertexTransfer', 'flowLines', 'holes'];
 
-/** The materials the URL can ask for. Where it asks for several, the last is shown first. */
-const MATERIALS: readonly LoadMaterial[] = [loadPatinaView, loadStoneView];
+/** The materials the page offers. Where the URL asks for several, the last is shown first. */
+const MATERIALS: readonly Material[] = [metalPatina, forestStone];
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -69,9 +70,12 @@ async function main(): Promise<void> {
     flow.update();
   }
   const materials: MaterialView[] = [];
-  for (const load of MATERIALS) {
-    const material = flow && await load(cache, flow, params);
-    if (material) materials.push(material);
+  let chosen: Material | undefined;
+  for (const material of MATERIALS) {
+    const view = flow && await material.load(cache, flow, params);
+    if (!view) continue;
+    materials.push(view);
+    chosen = material;
   }
   const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...materials.flatMap((m) => [...m.attributes])]);
 
@@ -210,6 +214,13 @@ async function main(): Promise<void> {
     return lines;
   };
 
+  /** Weathers the chosen material again with one URL parameter changed, still showing the same quantity. */
+  const changeMaterial = (param: string, value: string) => {
+    params.set(param, value);
+    params.set('attribute', state.quantity);
+    location.search = params.toString();
+  };
+
   const controls = createControls(document.body, {
     modes: DISPLAY_MODES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) })),
     mode: state.display.mode,
@@ -220,6 +231,12 @@ async function main(): Promise<void> {
     caches: available,
     cache: cacheName,
     radiusInSpacings: state.radiusInSpacings,
+    material: flow ? {
+      choices: [{ value: '', label: 'None' }, ...MATERIALS.map((m) => ({ value: m.param, label: m.label }))],
+      value: chosen?.param ?? '',
+      years: chosen && Number(params.get(chosen.param)),
+      settings: chosen?.choices.map((c) => ({ ...c, value: pick(params.get(c.param), c.choices.map((o) => o.value), c.initial) })) ?? [],
+    } : undefined,
     flow: flow ? { ...flow.settings } : undefined,
   }, {
     mode(value) {
@@ -247,6 +264,16 @@ async function main(): Promise<void> {
       uploadValues();
       requestRedraw(false);
     },
+    material(param) {
+      for (const m of MATERIALS) params.delete(m.param);
+      // The quantity shown may belong to the material being left.
+      params.delete('attribute');
+      const next = MATERIALS.find((m) => m.param === param);
+      if (next) params.set(next.param, String(next.initialYears));
+      location.search = params.toString();
+    },
+    materialYears: (years) => changeMaterial(chosen!.param, String(years)),
+    materialSetting: changeMaterial,
     routing(mode) {
       flow!.settings.routing = mode as RoutingMode;
       reroute();

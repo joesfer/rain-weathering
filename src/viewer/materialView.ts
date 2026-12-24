@@ -19,8 +19,26 @@ export interface MaterialView {
   readonly surface?: { readonly attribute: string; current(): StoneSurface };
 }
 
-/**
- * Weathers a material as the URL parameters ask, or returns null if they
- * don't ask for it. Each material documents its own parameters.
- */
-export type LoadMaterial = (cache: Cache, flow: FlowView, params: URLSearchParams) => Promise<MaterialView | null>;
+/** A URL parameter of a material that takes one of a few values. */
+export interface MaterialChoice {
+  readonly param: string;
+  readonly label: string;
+  readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  readonly initial: string;
+}
+
+/** A material the page offers, whether or not it is loaded. */
+export interface Material {
+  /** The URL parameter that asks for it, holding the years it weathers. */
+  readonly param: string;
+  readonly label: string;
+  /** The years it starts with when picked from the menu. */
+  readonly initialYears: number;
+  /** What else the menu offers to change. */
+  readonly choices: readonly MaterialChoice[];
+  /**
+   * Weathers the material as the URL parameters ask, or returns null if they
+   * don't ask for it. Each material documents its own parameters.
+   */
+  load(cache: Cache, flow: FlowView, params: URLSearchParams): Promise<MaterialView | null>;
+}
