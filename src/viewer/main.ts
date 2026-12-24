@@ -21,7 +21,7 @@ import { metalPatina } from '../patina/patinaView.ts';
 import { forestStone } from '../stone/stoneView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
 import { describeMapping, valueComponents, type MappedValues } from './colourMapping.ts';
-import { createControls } from './controls.ts';
+import { createControls, type MaterialMenu } from './controls.ts';
 import { DEFAULT_KERNEL_RADIUS_IN_SPACINGS } from './fieldKernel.ts';
 import { uploadMesh } from './gbufferPass.ts';
 import { createGpuContext, ViewerError } from './gpuContext.ts';
@@ -29,7 +29,7 @@ import { buildLookupGrid, reorderValues } from './lookupGrid.ts';
 import type { Material, MaterialView } from './materialView.ts';
 import { encodeFrameCopy, savePng } from './pngExport.ts';
 import { Renderer, type DebugView, type DisplayChoice, type DisplayMode } from './renderer.ts';
-import { loadSurfels } from './surfelAttributes.ts';
+import { loadSurfels, type SurfelAttribute } from './surfelAttributes.ts';
 import { pick } from './urlParams.ts';
 
 const DISPLAY_MODES: readonly DisplayMode[] = ['field', 'surfels', 'debug'];
@@ -60,7 +60,13 @@ async function main(): Promise<void> {
   const available = JSON.parse(new TextDecoder().decode(await fetchBytes('cache/index.json'))) as string[];
   if (available.length === 0) throw new ViewerError('No caches found; run `npm run precompute` first.');
   const cacheName = params.get('cache') ?? available[0];
-  const cache = await openCache((file) => fetchBytes(`cache/${cacheName}/${file}`));
+  // Kept, because weathering a material again reads the same files.
+  const files = new Map<string, Promise<ArrayBuffer>>();
+  const cache = await openCache((file) => {
+    let bytes = files.get(file);
+    if (!bytes) files.set(file, bytes = fetchBytes(`cache/${cacheName}/${file}`));
+    return bytes;
+  });
   const spacing = cache.manifest.spacing;
   const surfels = await loadSurfels(cache);
   const flow = await loadFlowView(cache);
@@ -69,15 +75,26 @@ async function main(): Promise<void> {
     flow.settings.routing = routing;
     flow.update();
   }
-  const materials: MaterialView[] = [];
+  // The materials the URL parameters ask for, the last of which is `chosen`,
+  // and every quantity the page can show with them.
+  let materials: MaterialView[] = [];
   let chosen: Material | undefined;
-  for (const material of MATERIALS) {
-    const view = flow && await material.load(cache, flow, params);
-    if (!view) continue;
-    materials.push(view);
-    chosen = material;
-  }
-  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...materials.flatMap((m) => [...m.attributes])]);
+  let attributes: ReadonlyMap<string, SurfelAttribute>;
+  const loadMaterials = async () => {
+    const views: MaterialView[] = [];
+    let last: Material | undefined;
+    for (const material of MATERIALS) {
+      const view = flow && await material.load(cache, flow, params);
+      if (!view) continue;
+      views.push(view);
+      last = material;
+    }
+    materials = views;
+    chosen = last;
+    attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...views.flatMap((m) => [...m.attributes])]);
+  };
+  await loadMaterials();
+  const initialQuantity = () => materials.at(-1)?.initialAttribute ?? 'normal';
 
   const vertexPositions = await cache.load(q.meshPositions, 'float32');
   const vertexNormals = await cache.load(q.meshNormals, 'float32');
@@ -94,7 +111,7 @@ async function main(): Promise<void> {
   });
 
   const state = {
-    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : materials.at(-1)?.initialAttribute ?? 'normal',
+    quantity: attributes!.has(params.get('attribute') ?? '') ? params.get('attribute')! : initialQuantity(),
     radiusInSpacings: Number(params.get('radius')) || DEFAULT_KERNEL_RADIUS_IN_SPACINGS,
     display: {
       mode: pick(params.get('mode'), DISPLAY_MODES, 'field'),
@@ -214,11 +231,47 @@ async function main(): Promise<void> {
     return lines;
   };
 
-  /** Weathers the chosen material again with one URL parameter changed, still showing the same quantity. */
-  const changeMaterial = (param: string, value: string) => {
-    params.set(param, value);
-    params.set('attribute', state.quantity);
-    location.search = params.toString();
+  const quantities = () => [...attributes].map(([value, a]) => ({ value, label: a.label }));
+  const materialMenu = (): MaterialMenu => ({
+    choices: [{ value: '', label: 'None' }, ...MATERIALS.map((m) => ({ value: m.param, label: m.label }))],
+    value: chosen?.param ?? '',
+    years: chosen && Number(params.get(chosen.param)),
+    settings: chosen?.choices.map((c) => ({ ...c, value: pick(params.get(c.param), c.choices.map((o) => o.value), c.initial) })) ?? [],
+  });
+
+  let reweathering = false;
+  let changedMeanwhile = false;
+  /**
+   * Weathers the materials again after their URL parameters changed. The last
+   * frame stays up and the camera stays put until the new one is ready.
+   */
+  const reweather = async () => {
+    changedMeanwhile = true;
+    if (reweathering) return;
+    reweathering = true;
+    controls.setBusy(true);
+    try {
+      while (changedMeanwhile) {
+        changedMeanwhile = false;
+        // Weathering blocks the page, so let it show that it is busy first.
+        await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); });
+        const before = chosen;
+        await loadMaterials();
+        if (chosen !== before || !attributes.has(state.quantity)) state.quantity = initialQuantity();
+        uploadValues();
+        flowLinesStale = true;
+        controls.setMaterial(materialMenu(), quantities(), state.quantity);
+        requestRedraw(false);
+      }
+      // Keep the address in step, so that it can be reloaded or shared.
+      params.set('attribute', state.quantity);
+      history.replaceState(null, '', `?${params}`);
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      reweathering = false;
+      controls.setBusy(false);
+    }
   };
 
   const controls = createControls(document.body, {
@@ -226,17 +279,12 @@ async function main(): Promise<void> {
     mode: state.display.mode,
     debugViews: DEBUG_VIEWS.filter((v) => v !== 'flowLines' || flow).map((value) => ({ value, label: debugLabels[value] })),
     debugView: state.display.debugView,
-    quantities: [...attributes].map(([value, a]) => ({ value, label: a.label })),
+    quantities: quantities(),
     quantity: state.quantity,
     caches: available,
     cache: cacheName,
     radiusInSpacings: state.radiusInSpacings,
-    material: flow ? {
-      choices: [{ value: '', label: 'None' }, ...MATERIALS.map((m) => ({ value: m.param, label: m.label }))],
-      value: chosen?.param ?? '',
-      years: chosen && Number(params.get(chosen.param)),
-      settings: chosen?.choices.map((c) => ({ ...c, value: pick(params.get(c.param), c.choices.map((o) => o.value), c.initial) })) ?? [],
-    } : undefined,
+    material: flow ? materialMenu() : undefined,
     flow: flow ? { ...flow.settings } : undefined,
   }, {
     mode(value) {
@@ -266,14 +314,20 @@ async function main(): Promise<void> {
     },
     material(param) {
       for (const m of MATERIALS) params.delete(m.param);
-      // The quantity shown may belong to the material being left.
-      params.delete('attribute');
       const next = MATERIALS.find((m) => m.param === param);
       if (next) params.set(next.param, String(next.initialYears));
-      location.search = params.toString();
+      void reweather();
     },
-    materialYears: (years) => changeMaterial(chosen!.param, String(years)),
-    materialSetting: changeMaterial,
+    materialYears(years) {
+      // Another material may already have been picked, with its own slider on the way.
+      if (!chosen || !params.has(chosen.param)) return;
+      params.set(chosen.param, String(years));
+      void reweather();
+    },
+    materialSetting(param, value) {
+      params.set(param, value);
+      void reweather();
+    },
     routing(mode) {
       flow!.settings.routing = mode as RoutingMode;
       reroute();

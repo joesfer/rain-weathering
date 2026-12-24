@@ -60,6 +60,9 @@ export interface ForestStone {
 /** Stands for no lichen; below 0, so that crusts fade out smoothly between surfels. */
 export const NO_LICHEN = -6;
 
+/** Keeps the moss's random numbers apart from the lichen's. */
+const MOSS_SEED = 0x5bd1e995;
+
 /** Grains lost from stone that is always damp, in mm per year. A guess. */
 const GRIT_PER_YEAR = 0.03;
 /** Share of the way to its final level that the film goes each year. */
@@ -76,10 +79,11 @@ export function weatherStone(inputs: WeatheringInputs, options: StoneOptions = d
   if (!(years >= 1)) throw new Error(`a forest stone needs at least 1 year, got ${years}`);
   const site = surveySite(inputs, options.realHeightMetres, options.shade);
   const { count } = site;
-  const random = createRandom(options.seed);
-  const randomSurfel = pickByArea(site.areas, random);
-  const lichen = growLichen(site, years, randomSurfel, random);
-  const { thickness: moss, cleared } = growMoss(site, years, randomSurfel, random);
+  // Lichen and moss each draw their own random numbers, in the order of the
+  // years, so a longer run continues a shorter one instead of replacing it.
+  const lichenRandom = createRandom(options.seed), mossRandom = createRandom(options.seed + MOSS_SEED);
+  const lichen = growLichen(site, years, pickByArea(site.areas, lichenRandom), lichenRandom);
+  const { thickness: moss, cleared } = growMoss(site, years, pickByArea(site.areas, mossRandom), mossRandom);
 
   const lichenAge = new Float32Array(count);
   const film = new Float32Array(count);
