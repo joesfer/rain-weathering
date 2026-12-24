@@ -72,14 +72,16 @@ export function growLichen(site: Site, years: number, randomSurfel: () => number
   const kind = new Int8Array(count).fill(-1);
   const queue = new TimeQueue<{ surfel: number; kind: number; vigour: number }>();
 
-  for (let spore = 0; spore < SPORES * site.squareMetres * years; spore++) {
+  const perYear = SPORES * site.squareMetres;
+  for (let spore = 0; spore < perYear * years; spore++) {
     const surfel = randomSurfel();
     let k = 0;
     for (let r = random(); k < lichenKinds.length - 1 && r >= lichenKinds[k].share; k++) r -= lichenKinds[k].share;
     const patchy = 0.4 + 0.6 * clamp(0.5 + site.noise(surfel, 0.12, 40), 0, 1);
     if (random() > lichenSuits(site, surfel, lichenKinds[k]) * patchy) continue;
     // Most colonies stay small and a few do well.
-    queue.push(FIRST_YEARS + random() * years, { surfel, kind: k, vigour: 0.3 + 1.1 * random() ** 2 });
+    // Spores land in the order they are drawn, so more years only add to the end.
+    queue.push(FIRST_YEARS + (spore + random()) / perYear, { surfel, kind: k, vigour: 0.3 + 1.1 * random() ** 2 });
   }
 
   while (queue.next <= years) {

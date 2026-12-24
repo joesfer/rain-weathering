@@ -73,6 +73,26 @@ describe('stone in a forest', () => {
     expect(stoneLook(run({ seed: 2 }))).not.toEqual(stoneLook(run()));
   });
 
+  it('carries on from the year before', () => {
+    const before = run({ years: 40 }), after = run({ years: 41 });
+    let mossy = 0, crusted = 0, lost = 0;
+    for (let i = 0; i < before.site.count; i++) {
+      if (before.lichenKind[i] >= 0) {
+        crusted++;
+        expect(after.lichenKind[i]).toBe(before.lichenKind[i]);
+      }
+      if (before.moss[i] === 0) continue;
+      mossy++;
+      if (after.moss[i] > 0) continue;
+      lost++;
+      // Moss only goes where a clump came loose in the last year.
+      expect(after.clean[i]).toBe(1);
+    }
+    expect(mossy).toBeGreaterThan(100);
+    expect(crusted).toBeGreaterThan(100);
+    expect(lost).toBeLessThan(0.1 * mossy);
+  });
+
   it('leaves clean stone where a clump of moss came loose, and the film grows back', () => {
     const stone = run({ shade: shades.damp });
     const cleaned = (i: number) => stone.clean[i] > 0.9 && stone.moss[i] === 0;
