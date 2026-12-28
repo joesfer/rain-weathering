@@ -116,7 +116,7 @@ Two points are on the **same side** of the surface when their normals are within
 
 Water runs over the surfels along a **flow graph**. Patina never changes the shape, so the graph is built once per mesh and every rain event reuses it. It depends on the page's routing mode and drip threshold, so the page builds it from the cache (`src/flow/flowGraph.ts`); routing a rain event is `src/flow/routing.ts`.
 
-The page starts from two sets of undirected links: the cached neighbour graph, and **crease links** found with the same two-spacing search but without the same-side rule (the two faces of a thin part are never linked). The flow graph keeps, for each surfel, only links to strictly lower surfels, and turns them into directed edges weighted by slope.
+The page starts from two sets of undirected links: the cached neighbour graph, and **crease links** found with the same two-spacing search but without the same-side rule (the two faces of a thin part are never linked). The flow graph keeps, for each surfel, only links to strictly lower surfels, and turns them into directed edges, each carrying a share of the surfel's water. The routing mode sets the shares: the diagram below compares two of the modes on the same surfels, **by slope** and **downhill**, both defined further down.
 
 ![Flow links across creases and thin parts](docs/diagrams/Flow%20links%20across%20creases%20and%20thin%20parts.svg)
 
