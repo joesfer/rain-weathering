@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <title>Copper patina</title>
+    <title>Weathering simulation</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; touch-action: none; }
       body { font: 15px/1.35 -apple-system, system-ui, sans-serif; color: #d6d9de; }
@@ -32,8 +32,10 @@
         background: rgba(30, 33, 38, 0.96); touch-action: pan-y;
       }
       @media (min-width: 700px) { .panel { left: auto; width: 380px; } }
+      .busy .bar, .busy .panel { opacity: 0.6; }
       .panel h2 { margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: #8f96a0; text-transform: uppercase; letter-spacing: 0.04em; }
       .panel select { width: 100%; }
+      .panel select + select, .panel .slider + select { margin-top: 8px; }
       .panel .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
       .panel .slider { display: block; margin-top: 8px; }
       .panel .slider input { display: block; width: 100%; height: 44px; margin: 0; }

@@ -7,7 +7,9 @@
  * shown), `mode` (`field`, `surfels` or `debug`), `debug` (`points`,
  * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
  * spacings), `view` (`front`, `side` or `threeQuarter`) and `routing`
- * (`downhill`, `adaptive`, `multiple` or `single`).
+ * (`downhill`, `adaptive`, `multiple` or `single`). `patina` and `stone`, with
+ * their own parameters, are described in `patina/patinaView.ts` and
+ * `stone/stoneView.ts`.
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -15,19 +17,26 @@ import { surfelQuantityNames as q } from '../cache/format.ts';
 import { openCache } from '../cache/readCache.ts';
 import type { RoutingMode } from '../flow/flowGraph.ts';
 import { loadFlowView } from '../flow/flowView.ts';
+import { metalPatina } from '../patina/patinaView.ts';
+import { forestStone } from '../stone/stoneView.ts';
 import { isFixedView, placeCamera } from './cameraViews.ts';
-import { describeMapping, valueComponents } from './colourMapping.ts';
-import { createControls } from './controls.ts';
+import { describeMapping, valueComponents, type MappedValues } from './colourMapping.ts';
+import { createControls, type MaterialMenu } from './controls.ts';
 import { DEFAULT_KERNEL_RADIUS_IN_SPACINGS } from './fieldKernel.ts';
 import { uploadMesh } from './gbufferPass.ts';
 import { createGpuContext, ViewerError } from './gpuContext.ts';
 import { buildLookupGrid, reorderValues } from './lookupGrid.ts';
+import type { Material, MaterialView } from './materialView.ts';
 import { encodeFrameCopy, savePng } from './pngExport.ts';
 import { Renderer, type DebugView, type DisplayChoice, type DisplayMode } from './renderer.ts';
-import { loadSurfels } from './surfelAttributes.ts';
+import { loadSurfels, type SurfelAttribute } from './surfelAttributes.ts';
+import { pick } from './urlParams.ts';
 
 const DISPLAY_MODES: readonly DisplayMode[] = ['field', 'surfels', 'debug'];
 const DEBUG_VIEWS: readonly DebugView[] = ['points', 'vertexTransfer', 'flowLines', 'holes'];
+
+/** The materials the page offers. Where the URL asks for several, the last is shown first. */
+const MATERIALS: readonly Material[] = [metalPatina, forestStone];
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -36,10 +45,6 @@ const message = document.getElementById('message') as HTMLElement;
 function showMessage(text: string): void {
   message.textContent = text;
   message.hidden = false;
-}
-
-function pick<T extends string>(value: string | null, choices: readonly T[], fallback: T): T {
-  return choices.includes(value as T) ? value as T : fallback;
 }
 
 async function fetchBytes(url: string): Promise<ArrayBuffer> {
@@ -55,7 +60,13 @@ async function main(): Promise<void> {
   const available = JSON.parse(new TextDecoder().decode(await fetchBytes('cache/index.json'))) as string[];
   if (available.length === 0) throw new ViewerError('No caches found; run `npm run precompute` first.');
   const cacheName = params.get('cache') ?? available[0];
-  const cache = await openCache((file) => fetchBytes(`cache/${cacheName}/${file}`));
+  // Kept, because weathering a material again reads the same files.
+  const files = new Map<string, Promise<ArrayBuffer>>();
+  const cache = await openCache((file) => {
+    let bytes = files.get(file);
+    if (!bytes) files.set(file, bytes = fetchBytes(`cache/${cacheName}/${file}`));
+    return bytes;
+  });
   const spacing = cache.manifest.spacing;
   const surfels = await loadSurfels(cache);
   const flow = await loadFlowView(cache);
@@ -64,7 +75,26 @@ async function main(): Promise<void> {
     flow.settings.routing = routing;
     flow.update();
   }
-  const attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? [])]);
+  // The materials the URL parameters ask for, the last of which is `chosen`,
+  // and every quantity the page can show with them.
+  let materials: MaterialView[] = [];
+  let chosen: Material | undefined;
+  let attributes: ReadonlyMap<string, SurfelAttribute>;
+  const loadMaterials = async () => {
+    const views: MaterialView[] = [];
+    let last: Material | undefined;
+    for (const material of MATERIALS) {
+      const view = flow && await material.load(cache, flow, params);
+      if (!view) continue;
+      views.push(view);
+      last = material;
+    }
+    materials = views;
+    chosen = last;
+    attributes = new Map([...surfels.attributes, ...(flow?.attributes ?? []), ...views.flatMap((m) => [...m.attributes])]);
+  };
+  await loadMaterials();
+  const initialQuantity = () => materials.at(-1)?.initialAttribute ?? 'normal';
 
   const vertexPositions = await cache.load(q.meshPositions, 'float32');
   const vertexNormals = await cache.load(q.meshNormals, 'float32');
@@ -81,7 +111,7 @@ async function main(): Promise<void> {
   });
 
   const state = {
-    quantity: attributes.has(params.get('attribute') ?? '') ? params.get('attribute')! : 'normal',
+    quantity: attributes!.has(params.get('attribute') ?? '') ? params.get('attribute')! : initialQuantity(),
     radiusInSpacings: Number(params.get('radius')) || DEFAULT_KERNEL_RADIUS_IN_SPACINGS,
     display: {
       mode: pick(params.get('mode'), DISPLAY_MODES, 'field'),
@@ -98,21 +128,24 @@ async function main(): Promise<void> {
     renderer.surfels.setGrid(buildLookupGrid(surfels.positions, surfels.normals, inSpacings * spacing));
     state.radiusInSpacings = inSpacings;
   };
+  // The shown quantity's values, kept because some take tens of milliseconds
+  // to compute and every redraw needs their mapping for the caption.
+  let shown: MappedValues;
   const uploadValues = () => {
-    const { values, mapping } = attributes.get(state.quantity)!.values();
-    renderer.surfels.setValues(values, valueComponents(mapping), mapping);
+    shown = attributes.get(state.quantity)!.values();
+    renderer.surfels.setValues(shown.values, valueComponents(shown.mapping), shown.mapping);
+    renderer.stone = materials.find((m) => m.surface?.attribute === state.quantity)?.surface?.current();
     vertexTransferStale = true;
   };
   const refreshDebugViews = () => {
     if (showing('vertexTransfer') && vertexTransferStale) {
-      const mapped = attributes.get(state.quantity)!.values();
-      const components = valueComponents(mapped.mapping);
+      const components = valueComponents(shown.mapping);
       const grid = renderer.surfels.grid;
-      renderer.vertexTransfer.update(grid, reorderValues(grid, mapped.values, components), mapped, components);
+      renderer.vertexTransfer.update(grid, reorderValues(grid, shown.values, components), shown, components);
       vertexTransferStale = false;
     }
     if (showing('flowLines') && flowLinesStale && flow && renderer.flowLines) {
-      const { graph, routed } = flow.current();
+      const { graph, routed } = materials.find((m) => m.water)?.water?.() ?? flow.current();
       renderer.flowLines.update(graph, routed);
       flowLinesStale = false;
     }
@@ -183,12 +216,13 @@ async function main(): Promise<void> {
     return mode === 'debug' ? `debug ${debugLabels[debugView].toLowerCase()}` : mode;
   };
   const caption = () => {
-    const { mapping } = attributes.get(state.quantity)!.values();
-    const shown = showing('flowLines')
+    const title = showing('flowLines')
       ? 'Flow graph edges (opacity by water carried, log scale over four decades; drips in orange)'
-      : `${attributes.get(state.quantity)!.label} (${describeMapping(mapping)}), ${describeDisplay()}`;
+      : renderer.stone && state.display.mode === 'field'
+        ? attributes.get(state.quantity)!.label
+        : `${attributes.get(state.quantity)!.label} (${describeMapping(shown.mapping)}), ${describeDisplay()}`;
     const lines = [
-      shown,
+      title,
       `${cacheName}: ${surfels.count.toLocaleString()} surfels, spacing ${spacing}; `
         + `kernel radius ${state.radiusInSpacings} spacings (${(state.radiusInSpacings * spacing).toPrecision(3)})`,
     ];
@@ -197,16 +231,60 @@ async function main(): Promise<void> {
     return lines;
   };
 
+  const quantities = () => [...attributes].map(([value, a]) => ({ value, label: a.label }));
+  const materialMenu = (): MaterialMenu => ({
+    choices: [{ value: '', label: 'None' }, ...MATERIALS.map((m) => ({ value: m.param, label: m.label }))],
+    value: chosen?.param ?? '',
+    years: chosen && Number(params.get(chosen.param)),
+    settings: chosen?.choices.map((c) => ({ ...c, value: pick(params.get(c.param), c.choices.map((o) => o.value), c.initial) })) ?? [],
+  });
+
+  let reweathering = false;
+  let changedMeanwhile = false;
+  /**
+   * Weathers the materials again after their URL parameters changed. The last
+   * frame stays up and the camera stays put until the new one is ready.
+   */
+  const reweather = async () => {
+    changedMeanwhile = true;
+    if (reweathering) return;
+    reweathering = true;
+    controls.setBusy(true);
+    try {
+      while (changedMeanwhile) {
+        changedMeanwhile = false;
+        // Weathering blocks the page, so let it show that it is busy first.
+        await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); });
+        const before = chosen;
+        await loadMaterials();
+        if (chosen !== before || !attributes.has(state.quantity)) state.quantity = initialQuantity();
+        uploadValues();
+        flowLinesStale = true;
+        controls.setMaterial(materialMenu(), quantities(), state.quantity);
+        requestRedraw(false);
+      }
+      // Keep the address in step, so that it can be reloaded or shared.
+      params.set('attribute', state.quantity);
+      history.replaceState(null, '', `?${params}`);
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      reweathering = false;
+      controls.setBusy(false);
+    }
+  };
+
   const controls = createControls(document.body, {
     modes: DISPLAY_MODES.map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1) })),
     mode: state.display.mode,
     debugViews: DEBUG_VIEWS.filter((v) => v !== 'flowLines' || flow).map((value) => ({ value, label: debugLabels[value] })),
     debugView: state.display.debugView,
-    quantities: [...attributes].map(([value, a]) => ({ value, label: a.label })),
+    quantities: quantities(),
     quantity: state.quantity,
     caches: available,
     cache: cacheName,
     radiusInSpacings: state.radiusInSpacings,
+    material: flow ? materialMenu() : undefined,
     flow: flow ? { ...flow.settings } : undefined,
   }, {
     mode(value) {
@@ -234,6 +312,22 @@ async function main(): Promise<void> {
       uploadValues();
       requestRedraw(false);
     },
+    material(param) {
+      for (const m of MATERIALS) params.delete(m.param);
+      const next = MATERIALS.find((m) => m.param === param);
+      if (next) params.set(next.param, String(next.initialYears));
+      void reweather();
+    },
+    materialYears(years) {
+      // Another material may already have been picked, with its own slider on the way.
+      if (!chosen || !params.has(chosen.param)) return;
+      params.set(chosen.param, String(years));
+      void reweather();
+    },
+    materialSetting(param, value) {
+      params.set(param, value);
+      void reweather();
+    },
     routing(mode) {
       flow!.settings.routing = mode as RoutingMode;
       reroute();
@@ -258,8 +352,9 @@ async function main(): Promise<void> {
 
   const reroute = () => {
     flow!.update();
+    for (const material of materials) material.update();
     flowLinesStale = true;
-    if (state.quantity === 'flow' || state.quantity === 'drips') uploadValues();
+    if (state.quantity === 'flow' || state.quantity === 'drips' || materials.some((m) => m.attributes.has(state.quantity))) uploadValues();
     requestRedraw(false);
   };
   const describe = () => controls.setStatus([...caption().slice(1), `last redraw ${lastRedrawMs.toFixed(1)} ms at ${canvas.width} × ${canvas.height}`]);

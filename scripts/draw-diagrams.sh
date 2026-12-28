@@ -10,9 +10,12 @@ set -e
 out="${1:-docs/diagrams}"
 mkdir -p "$out"
 data="$(mktemp -t diagram-data.XXXXXX).json"
-trap 'rm -f "$data"' EXIT
+corrosion="$(mktemp -t corrosion-data.XXXXXX).json"
+trap 'rm -f "$data" "$corrosion"' EXIT
 python3 scripts/draw-method-diagrams.py "$out"
 npx tsx scripts/export-diagram-data.mts "$data"
 python3 scripts/diagrams/surfel_graph.py "$data" "$out"
 python3 scripts/diagrams/hash_grid.py "$out"
 python3 scripts/diagrams/mesh_sampling.py "$out"
+npx tsx scripts/export-corrosion-data.mts "$corrosion"
+python3 scripts/diagrams/corrosion_layers.py "$corrosion" "$out"

@@ -1,13 +1,18 @@
-# Copper patina simulation
+# Weathering simulation: metal patina and forest stone
 
-A prototype that tests whether rain delivery and surface water flow alone reproduce the pattern of patina on an outdoor copper statue: green where rain washes the surface, dark where it is sheltered, streaks where runoff collects.
+Ages a 3D model outdoors, year by year, from where rain lands on it and where the water runs. Two materials weather from the same rain, sky and water:
+
+- **Metal patina**: bronze or copper that turns green where rain washes it, stays dark where it is sheltered, and gets pale tracks where water runs down. See [Metal patina](#metal-patina).
+- **Forest stone**: stone in a damp forest that grows moss and lichen and loses its clean surface. See [Forest stone](#forest-stone).
+
+The project began as a test of one idea: that rain and running water alone explain the pattern of patina on a copper statue. They explain where the green and dark zones fall. To look like the bronze statue in Osaka it was compared with, the metal also needed water that runs in separate rivulets, soot, and metal that corrodes unevenly.
 
 The surface is represented by **surfels**: points sampled evenly over the mesh, each standing for the patch of surface nearest to it. Water moves between neighbouring surfels, so the simulation never depends on the mesh's triangles or on a UV layout.
 
 The work is split in two:
 
 - **Precompute** (Node): everything that depends only on the mesh and the surfel spacing, written once to a cache folder.
-- **Page** (browser): loads a cache and displays it.
+- **Page** (browser): loads a cache, routes the water, weathers the chosen material and displays it.
 
 ## Running it
 
@@ -30,8 +35,11 @@ tailscale serve reset        # stop serving
 
 ```sh
 scripts/download-happy-buddha.sh
-npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.0005
+npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.0005    # maps and forest stone
+npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.00025   # metal patina
 ```
+
+The metal needs the finer cache: at the default height of 1.8 m, spacing 0.0005 puts surfels 4.5 mm apart, too coarse for rivulets 5 mm wide, so the tracks look speckled. Spacing 0.00025 puts them 2.25 mm apart: 548,000 surfels, which took 12 minutes to precompute on one cloud CPU core.
 
 The Buddha comes from the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/), free for research use with acknowledgement. It isn't committed.
 
@@ -58,7 +66,7 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 ### Diagrams
 
-`npm run diagrams` redraws every diagram in this README into `docs/diagrams/` as SVG. It needs python3 with numpy and matplotlib. The surfel-graph and flow-graph diagrams run the real sampling and flow code on the cantilever first (`scripts/export-diagram-data.mts`), so regenerating them after a code change shows what the code now does. The scripts are `scripts/draw-method-diagrams.py` (hand-drawn geometry) and `scripts/diagrams/` (surfel graph, hash grid, mesh sampling). The Obsidian method notes embed the same files, renamed with a "Copper Patina — " prefix.
+`npm run diagrams` redraws every diagram in this README into `docs/diagrams/` as SVG. It needs python3 with numpy and matplotlib. The surfel-graph and flow-graph diagrams run the real sampling and flow code on the cantilever first (`scripts/export-diagram-data.mts`), and the corrosion diagram runs the real corrosion rules (`scripts/export-corrosion-data.mts`), so regenerating them after a code change shows what the code now does. The scripts are `scripts/draw-method-diagrams.py` (hand-drawn geometry) and `scripts/diagrams/` (surfel graph, hash grid, mesh sampling, corrosion layers). The Obsidian method notes embed the same files, renamed with a "Copper Patina — " prefix.
 
 ## Test scenes
 
@@ -116,7 +124,7 @@ Two points are on the **same side** of the surface when their normals are within
 
 Water runs over the surfels along a **flow graph**. Patina never changes the shape, so the graph is built once per mesh and every rain event reuses it. It depends on the page's routing mode and drip threshold, so the page builds it from the cache (`src/flow/flowGraph.ts`); routing a rain event is `src/flow/routing.ts`.
 
-The page starts from two sets of undirected links: the cached neighbour graph, and **crease links** found with the same two-spacing search but without the same-side rule (the two faces of a thin part are never linked). The flow graph keeps, for each surfel, only links to strictly lower surfels, and turns them into directed edges weighted by slope.
+The page starts from two sets of undirected links: the cached neighbour graph, and **crease links** found with the same two-spacing search but without the same-side rule (the two faces of a thin part are never linked). The flow graph keeps, for each surfel, only links to strictly lower surfels, and turns them into directed edges, each carrying a share of the surfel's water. The routing mode sets the shares: the diagram below compares two of the modes on the same surfels, **by slope** and **downhill**, both defined further down.
 
 ![Flow links across creases and thin parts](docs/diagrams/Flow%20links%20across%20creases%20and%20thin%20parts.svg)
 
@@ -124,10 +132,12 @@ The page starts from two sets of undirected links: the cached neighbour graph, a
 
 Each surfel does one of three things with the water reaching it:
 
-- **Drips**, when its normal points further below the horizontal than the drip threshold (45° by default): all its water falls onto its landing surfel, or off the mesh. The precompute finds the landing surfel for every surfel facing sideways or down (`src/flow/dripLanding.ts`): a ray cast straight down hits a triangle, and the drop lands on the nearest lower surfel on the side of that triangle facing the drop, searching two spacings around the hit and widening until one qualifies.
+- **Drips**, when its normal points further below the horizontal than the drip threshold (45° by default): all its water falls onto its landing surfel, or off the mesh. The precompute finds the landing surfel for every surfel facing sideways or down (`src/flow/dripLanding.ts`): a ray cast straight down hits a triangle, and the drop lands on the nearest lower surfel on the side of that triangle facing the drop, searching two spacings around the hit. If none lies there, the drop has hit the inside of a closed solid and its water leaves the mesh.
 - **Flows** to its neighbours with a strictly lower water surface on its own side of the surface (the water surface is the surfel's height except in a filled depression, below). Only those can take water, which keeps the graph free of cycles. The default, **downhill** routing, takes the surfel's downhill direction from its normal, the steepest descent in its tangent plane, and splits the water between the two of those neighbours either side of it, each in proportion to how close it lies to that direction in angle. This is D∞ (Tarboton 1997) with the surfel's neighbours in place of a grid's eight; Seibert and McGlynn (2007) adapt it to triangle facets. The other modes split by the slope to each neighbour, tan β_i: the drop over the horizontal distance, from positions as in terrain models. **By slope** routing is MFD-md (Qin et al. 2007): neighbour *i* gets a share proportional to (tan β_i)^p, with p = 1.1 + 8.9 · min(e, 1), where e is the steepest of the tan β_i. Water spreads as a sheet where the surface is gentle (p near 1.1, Freeman 1991) and gathers into threads where it is steep (p reaching 10 at 45°). **Multiple-direction** routing fixes p at 1.1, so water always spreads; **single-direction** routing sends it all to the steepest neighbour, so it always runs in threads. Qin's contour-length factor is left out: it comes from the eight directions of a grid, and surfel neighbourhoods have no fixed directions.
   - Why downhill is the default: on steep ground by-slope routing sends nearly all water to one neighbour, and paths over randomly placed surfels merge into threads with dry stripes between them. The stripes sit wherever the sampling put them: on a unit sphere under uniform rain, where the exact flow is even round every circle of latitude, the flow through sectors 4.3 spacings wide at 80° from the top varies by 38% (coefficient of variation) with by-slope routing, 59% with single-direction, 15% with multiple-direction and 13% with downhill, against 9% from the sampling of the rain alone, and the stripes of two sampling seeds don't correlate. Water from one point spreads 3.7 spacings by slope, 7.1 with multiple directions and 4.8 downhill by the time it has run 48 spacings, and drifts off its meridian by 0.8, 0.6 and 0.2 spacings (medians).
 - **Crosses a crease**, when nothing on its own side is downhill, or when everything lower on its own side lies more than 60° off its downhill direction (`EDGE_CROSSING_MIN_ANGLE_DEGREES`): it flows, by slope, to lower surfels within two spacings on another side of the surface. Water wraps round a sharp convex edge, or runs from a wall onto the floor, where it meets the edge, instead of stopping. The 60° test matters at the foot of a wall: there the only lower surfels left on the wall lie beside the surfel along the edge, a few millimetres lower by sampling chance, and without the test water ran sideways along the edge into a few strips (on the cantilever plinth's front face, the water leaving through 0.1-wide strips of its bottom edge had a coefficient of variation of 1.44, and some strips got none; with it, 0.50). Water running alongside an edge always has a lower neighbour straight ahead, so it never leaks over the edge. The two faces of a thin part, normals more than 120° apart and each behind the other's surface, are never linked: water reaches the far face only round the edge.
+
+![Downhill routing and rivulets](docs/diagrams/Downhill%20routing%20and%20rivulets.svg)
 
 ![Flow partition by slope](docs/diagrams/Flow%20partition%20by%20slope.svg)
 
@@ -142,6 +152,52 @@ Water also **drips from a free edge**: the lip of a knife edge, a fin or a thin 
 **Depressions fill and spill** (priority-flood, Barnes et al. 2014). Water leaves the mesh only where it drips off, so the page floods back from those surfels, up through flow neighbours and drip landings, lowest water surface first. Each surfel gets the level its depression spills at, `fill`: its own height on open ground, higher inside a dip. Routing follows the drop in `fill` rather than in height, so water that reaches a dip passes on at the spill point instead of stopping, as in steady rain. Where `fill` is level, inside a full dip or on a level face, there is no slope to follow, so the water moves as a thin film. Its steady thickness $h$ under rain $R$ obeys $\nabla\cdot(h^3\nabla h)=-R$ (lubrication theory), a Poisson equation for $h^4$, zero where the level region drains away. The page solves it on the graph (conjugate gradients, about 2 ms on the Buddha) and sends each surfel's water down the potential: a sheet that spreads towards every way out and curves into corners, instead of single paths that merge into tendrils and leave dry divides along a square's diagonals. A full dip is a **pond**: one body of water, so every surfel in it reports the water passing through the whole pond, and the flow-lines view draws the edges inside it faintest. Only a part of the mesh from which no drip can be reached still pools. On the Buddha, the 74 dimples that used to hold 70% of uniform rain become ponds at most 0.4 spacings deep, and all the rain drips off the statue.
 
 The **sweep order** is a topological order of the edges: the water surface never rises along an edge, and each edge leads to a lower water surface, or down the film's potential at the same one, so the graph has no cycles and one sweep routes a rain event, conserving water: the rain in equals the water pooled plus the water dripping off the mesh.
+
+## Metal patina
+
+With `patina=<years>` in the URL, the page ages the metal year by year from bare bronze and shows its colour (`src/patina/`). The quantity picker also gets the thickness of each layer.
+
+- **Water runs in rivulets** (`rivulets.ts`). Each surfel sends all its water one way, so tracks form with dry metal between them. The tracks drift slowly over the years.
+- **Four layers grow on each surfel**, in micrometres (`corrosion.ts`): brown oxide, which slows down as it thickens; green patina, which grows steadily where rain washes the metal; green left by water carrying copper from further up; and soot, which settles everywhere and is washed off.
+- **Water carries copper** (`carry.ts`). Washed metal gives copper to the water, which leaves it where drops hang, water stands or a film dries.
+- **The metal is uneven**: smooth noise makes some patches corrode faster than others.
+- **Colour comes from the stack** (`layerColour.ts`): each layer is a translucent coating over the metal (Kubelka and Munk 1931, as used by Dorsey and Hanrahan 1996).
+
+![Corrosion layers over a century](docs/diagrams/Corrosion%20layers%20over%20a%20century.svg)
+
+Oxide and green rates are set from measured century-old roofs. The soot rate, the patch size, how fast tracks drift and the layer colours are set by eye against one photo.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `height` | real height of the model, in metres | 1.8 |
+| `width` | rivulet width, in metres | 0.005 |
+| `wander` | largest angle a bump turns a rivulet, in degrees | 25 |
+| `shift` | years for the tracks to become entirely different | 120 |
+| `soot` | soot settling per year under an open sky, in µm | 0.12 |
+| `uneven` | strength of the uneven metal; 0 turns it off | 0.85 |
+| `seed` | picks different tracks | 1 |
+
+Tracks need surfels at most half a rivulet width apart. At a height of 1.8 m, of the spacings suggested in [Running it](#running-it) only the Buddha at 0.00025 is fine enough; tracks on the others look speckled.
+
+## Forest stone
+
+With `stone=<years>` in the URL, the page shows the model as stone left standing in a damp forest, with moss, lichen and weathered stone between them (`src/stone/`). The reference is the stone figures at Otagi Nenbutsu-ji in Kyoto, carved from 1981 over about ten years.
+
+- **Dampness drives everything** (`site.ts`): the share of the time each surfel is wet, from the water it keeps after a shower and how fast it dries, plus humid air and water rising from the ground. Stone soaks water sideways, so this uses the flow graph's average water, not the rivulets.
+- **Lichen spreads as discs** (`lichen.ts`), each from a random start at its own speed, and the first to arrive keeps the ground. It is solved once, as a shortest path in years (Dijkstra 1959).
+- **Moss grows as cushions or mats** (`moss.ts`) where stone is lit and faces up, as mats up to 4 mm thick or cushions up to 14 mm. Where the stone dries between showers it stays in joints and hollows, as round cushions that widen by about 1 mm a year. Where the stone stays damp it creeps up to 9 mm a year, grows together, and hangs down from the head and shoulders with a ragged edge. Clumps come loose and leave clean stone.
+- **The stone weathers** (`forestStone.ts`): it loses grains, and a film of algae and dirt turns it grey-brown, green where it stays wettest and orange in shade beside moss. A pale powdery lichen spreads where little rain lands.
+- **Moss raises the surface** (`viewer/stonePass.ts`). The mesh is drawn with its vertices pushed out by the moss. Noise finer than the surfels breaks up the edges and tilts the normals.
+
+Lichen speeds follow measured crusts. The amounts, the dampness limits, the wearing of the stone and the colours are set by eye against photos of the figures. The stone's grain, 1 to 2 mm, is matched to a close-up of a figure with a coin on its shoulder, with the model set to 80 cm (`&height=0.8`). The size and number of the cushions follow photos of a brick garden wall in England, about 20 years old.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `shade` | `half` for half shade, `damp` for damp shade: slower drying, more moss; or `open` for an exposed garden wall in England: more frequent, wind-driven rain, and only the mosses that grow as cushions | `half` |
+| `height` | real height of the model, in metres | 1.8 |
+| `seed` | picks different colonies | 1 |
+
+The other display modes show the thickness of the moss in place of the stone. Texture is looked up on the bare mesh, so it stretches down the sides of thick moss.
 
 ## The page
 
@@ -163,6 +219,8 @@ WebGPU needs a secure context: localhost, or HTTPS through `tailscale serve` fro
 
 Each attribute (`src/viewer/surfelAttributes.ts`, `src/rain/rainAttributes.ts`, `src/flow/flowView.ts`) gives its per-surfel values and a colour mapping (`src/viewer/colourMapping.ts`): viridis over the value range for scalars, log-viridis over six decades for accumulated flow, x, y, z as red, green, blue for normals, and fixed colours for the drip-point categories. Values are interpolated first and mapped to colour afterwards, on the GPU by the same mapping in WGSL (`colourMappingShader.ts`).
 
+A **material** (metal patina, forest stone) is a function from the same inputs (`src/weathering/weatheringInputs.ts`: surfels, flow graph, sky visibility, rain) to values per surfel. The page knows it only as a `MaterialView` (`src/viewer/materialView.ts`): the quantities it adds to the picker, how to weather it again after a flow change, and, where it needs them, its own water for the flow lines and its own surface pass. To add one, export a `Material` (its URL parameter, menu entries and loader) and list it in `MATERIALS` in `src/viewer/main.ts`.
+
 ### The field
 
 At a surface point x with normal n the field is
@@ -171,7 +229,7 @@ f(x) = Σ w(|x − sᵢ|) aᵢ / Σ w(|x − sᵢ|)
 
 over the surfels sᵢ within the kernel radius R that are on the same side of the surface as n (the same rule as the neighbour graph), with the Wendland kernel w(r) = (1 − r/R)⁴ (4r/R + 1). R defaults to two spacings. A normalised kernel sum reproduces a constant field exactly and a linear one to within a fraction of a spacing of position. Categorical quantities (drip points) can't be blended, so they take the nearest same-side surfel's value instead: each surfel's patch of surface shows its category.
 
-`src/viewer/fieldKernel.ts` evaluates it on the CPU, as the reference.
+`src/viewer/fieldKernel.ts` evaluates it on the CPU, as the reference. `src/viewer/surfelKernelShader.ts` holds the same sum in WGSL, once for every pass that needs it.
 
 **Lookup grid** (`lookupGrid.ts`): a dense grid over the surfels' bounding box, with cells R wide, so every surfel within R of a point lies in its cell or one of the 26 around it. The surfels are counting-sorted by cell, with one offset per cell (cell c holds sorted surfels `cellStart[c]` to `cellStart[c + 1]`), and positions, normals and values are reordered to match. It is built on load and again only when R changes; changing the quantity uploads only the values. The page refuses a grid whose offsets would exceed 100 MB.
 
@@ -186,9 +244,9 @@ Evaluating the field in the mesh's own fragment shader would repeat the lookup f
 
 ### Controls
 
-One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
+One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the material with its years and settings (only the chosen material runs, and the last picture stays up until the new one is ready), the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
 
-URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`).
+URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Metal patina](#metal-patina)). `stone=40` shows 40 years as stone in a forest (see [Forest stone](#forest-stone)).
 
 ## Rays
 

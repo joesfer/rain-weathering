@@ -8,12 +8,7 @@ import { findDripLandings } from './dripLanding.ts';
 import { buildFlowGraph, prepareFlowSurface, SurfelFate, type FlowGraph } from './flowGraph.ts';
 import { routeRain, uniformRain, type RoutedWater } from './routing.ts';
 
-/**
- * Flow on scenes whose answer is known by hand (src/mesh/sanityScenes.ts).
- * A test marked `it.fails` records a known defect: it asserts the correct
- * behaviour, fails today, and vitest reports it when it starts passing, so
- * whoever fixes the defect turns it into a plain test.
- */
+/** Flow on scenes whose answer is known by hand (src/mesh/sanityScenes.ts). */
 
 const spacing = 0.02;
 

@@ -1,8 +1,8 @@
-import { SAME_SIDE_MIN_DOT } from '../surfels/surfels.ts';
 import { COLOUR_MAPPING_WGSL } from './colourMappingShader.ts';
 import { FRAME_WGSL, type FrameUniforms } from './frameUniforms.ts';
 import type { GBuffer } from './gbufferPass.ts';
 import type { SurfelBuffers } from './surfelBuffers.ts';
+import { forEachSurfelInReach, WENDLAND_WGSL } from './surfelKernelShader.ts';
 
 /**
  * The full-screen pass that evaluates the field once per visible pixel.
@@ -23,6 +23,7 @@ const DISPLAY_CODES: Record<FieldDisplay, number> = { field: 0, holes: 1, plain:
 const SHADER = /* wgsl */ `
 ${FRAME_WGSL}
 ${COLOUR_MAPPING_WGSL}
+${WENDLAND_WGSL}
 
 struct Field {
   origin: vec3f,
@@ -65,35 +66,17 @@ struct Sample {
 }
 
 fn evaluate(x: vec3f, n: vec3f) -> Sample {
-  let radius = field.cellSize;
-  let cell = vec3i(floor((x - field.origin) / radius));
-  // Cells adjacent along x are adjacent in memory: each row of three is one range.
-  let x0 = max(cell.x - 1, 0);
-  let x1 = min(cell.x + 1, field.dims.x - 1);
   var sum = vec3f(0.0);
   var total = 0.0;
-  var nearest = radius * radius;
-  if (x0 > x1) { return Sample(sum, total); }
-  for (var iz = max(cell.z - 1, 0); iz <= min(cell.z + 1, field.dims.z - 1); iz++) {
-    for (var iy = max(cell.y - 1, 0); iy <= min(cell.y + 1, field.dims.y - 1); iy++) {
-      let row = field.dims.x * (iy + field.dims.y * iz);
-      let end = cellStart[row + x1 + 1];
-      for (var k = cellStart[row + x0]; k < end; k++) {
-        let d = surfelPositions[k].xyz - x;
-        let d2 = dot(d, d);
-        if (d2 >= radius * radius || dot(surfelNormals[k].xyz, n) < ${SAME_SIDE_MIN_DOT}) { continue; }
+  var nearest = field.cellSize * field.cellSize;
+  ${forEachSurfelInReach('field', `
         if (field.nearest != 0u) {
           if (d2 < nearest) { nearest = d2; sum = value(k); total = 1.0; }
           continue;
         }
-        let q = sqrt(d2) / radius;
-        let a = 1.0 - q;
-        let w = a * a * a * a * (4.0 * q + 1.0);
+        let w = wendland(d2, radius);
         total += w;
-        sum += w * value(k);
-      }
-    }
-  }
+        sum += w * value(k);`)}
   if (field.nearest == 0u && total > 0.0) { sum /= total; }
   return Sample(sum, total);
 }

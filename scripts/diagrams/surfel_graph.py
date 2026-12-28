@@ -121,38 +121,51 @@ ax.set_title('Which links survive, at the lower edge of the 30° incline (a plat
 ax.legend(loc='lower center', bbox_to_anchor=(0.5, -0.25), fontsize=8, frameon=False)
 plt.tight_layout(); plt.savefig(OUT + 'Flow links across creases and thin parts.svg', bbox_inches='tight', metadata={'Date': None}); plt.close()
 
-# ---------- 3. Directed flow graph on the incline top ----------
+# ---------- 3. Directed flow graph on the incline top, by slope and downhill ----------
 up = np.array([math.sin(ang), math.cos(ang), 0])
 dd = np.array([math.cos(ang), -math.sin(ang), 0])
 topI = np.where(N @ up > 0.9999)[0]
-a = (P[topI] - np.array([3, 0.75, 0])) @ dd
-patch = topI[(a > -0.25) & (a < 0.25) & (np.abs(P[topI, 2]) < 0.2)]
-uv = lambda i: np.array([(P[i] - np.array([3, 0.75, 0])) @ dd, P[i, 2]])
-fig, ax = plt.subplots(figsize=(8.5, 7.2), dpi=160)
-hy = P[patch, 1]
-sc = ax.scatter([uv(i)[1] for i in patch], [-uv(i)[0] for i in patch], c=hy, cmap='viridis', s=40, zorder=4)
+a = (P - np.array([3, 0.75, 0])) @ dd
+patch = topI[(np.abs(a[topI]) < 0.25) & (np.abs(P[topI, 2]) < 0.2)]
 ps = set(patch.tolist())
-for i in patch:
-    for k in range(go[i], go[i + 1]):
-        j = gt[k]
-        if j not in ps: continue
-        p0, p1 = uv(i), uv(j)
-        f = gf[k]
-        if f < 0.02: continue
-        ax.add_patch(FancyArrowPatch((p0[1], -p0[0]), (p1[1], -p1[0]), arrowstyle='-|>', mutation_scale=6 + 8 * f,
-                                     lw=0.4 + 3.2 * f, color='#c0392b', alpha=0.35 + 0.65 * f, shrinkA=4, shrinkB=4, zorder=3))
-    for j in nbrs(no, ni, i):
-        if j in ps and j > i:
-            p0, p1 = uv(i), uv(j)
-            ax.plot([p0[1], p1[1]], [-p0[0], -p1[0]], color='#dddddd', lw=0.6, zorder=1)
-plt.colorbar(sc, ax=ax, label='height y', shrink=0.8)
-ax.annotate('', xy=(0.215, -0.24), xytext=(0.215, -0.1), arrowprops=dict(arrowstyle='->', lw=1.5))
-ax.text(0.205, -0.17, 'downhill', rotation=90, ha='right', va='center', fontsize=8)
-ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([])
-ax.set_xlim(-0.23, 0.23)
-ax.set_title('From undirected links (grey) to the directed flow graph (red), rebuilt on every routing or threshold change\n'
-             'Each surfel keeps only links to neighbours with a lower water surface and splits its water by (tan β)^p; arrow width = share.\n'
-             'On this 30° face p ≈ 6, so most water takes the one or two steepest links. The water surface never rises along an edge, so one sweep routes it.',
-             fontsize=9, loc='left')
-plt.tight_layout(); plt.savefig(OUT + 'Directed flow graph.svg', bbox_inches='tight', metadata={'Date': None}); plt.close()
+xy = lambda i: np.array([P[i, 2], -a[i]])
+def shares(o, t, f):
+    return {(i, t[k]): f[k] for i in patch for k in range(o[i], o[i + 1])}
+by_slope = shares(D['so'], D['st'], D['sf'])
+downhill = shares(go, gt, gf)
+GAIN = 0.1  # colour a link that carries this much more than in the other panel
+
+def label_spot(p0, p1, placed):
+    """A point along the arrow, away from the labels already placed."""
+    def room(q):
+        p = p0 + q * (p1 - p0)
+        return min([math.hypot((p[0] - u) / 3, p[1] - v) for u, v in placed] + [0.02])
+    q = max((0.55, 0.3, 0.75, 0.42), key=room)
+    return p0 + q * (p1 - p0)
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 8.5), dpi=160)
+for ax, own, other, colour, title in (
+        (axes[0], by_slope, downhill, '#1f6fd0', 'By slope: water splits over every lower neighbour, most to the steepest'),
+        (axes[1], downhill, by_slope, '#d1481f', 'Downhill (default): water splits between the two either side of downhill')):
+    for i in patch:
+        for j in nbrs(no, ni, i):
+            if j in ps and j > i: ax.plot(*zip(xy(i), xy(j)), color='#dddddd', lw=0.7, zorder=1)
+    placed = []
+    for (i, j), f in own.items():
+        if j not in ps or f < 0.02: continue
+        g = other.get((i, j), 0)
+        more = f - g > GAIN
+        ax.add_patch(FancyArrowPatch(xy(i), xy(j), arrowstyle='-|>', mutation_scale=7 + 9 * f, lw=0.6 + 3.6 * f,
+                                     color=colour if more else '#a8a8a8', shrinkA=4, shrinkB=4, zorder=4 if more else 3))
+        if more:
+            p = label_spot(xy(i), xy(j), placed); placed.append(p)
+            ax.text(p[0] + 0.004, p[1], f'{100 * f:.0f} vs {100 * g:.0f}%', fontsize=7.5, color=colour, zorder=6,
+                    bbox=dict(fc='white', ec='none', pad=0.4, alpha=0.8))
+    ax.scatter(*zip(*[xy(i) for i in patch]), s=26, c='#333333', zorder=5)
+    ax.set_xlim(-0.22, 0.22); ax.set_ylim(-0.265, 0.265)
+    ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([])
+    ax.set_title(title, fontsize=10, loc='left', color=colour)
+fig.text(0.012, 0.985, 'Directed flow graph: the same surfels under two routing modes. Water runs down the page; arrow width = share of the surfel\'s water; pale lines carry none.\n'
+         f'Coloured arrows carry over {100 * GAIN:.0f} percentage points more than in the other panel (this panel\'s share vs the other\'s).', fontsize=10, va='top')
+plt.tight_layout(rect=(0, 0, 1, 0.925)); plt.savefig(OUT + 'Directed flow graph.svg', bbox_inches='tight', metadata={'Date': None}); plt.close()
 print('wrote', OUT)

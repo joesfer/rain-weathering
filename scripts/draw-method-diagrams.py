@@ -195,26 +195,37 @@ b.append(t(40,30,'Rain gathering: rays from the surfel back up the rain, along �
 b.append(t(40,385,'Five of the 32 rays per wind direction, spread over a 10° cone around −d.',size=12))
 save('Rain gathering rays.svg',svg(W,H,''.join(b),'Rain gathering rays'))
 
-# 5. Drip landing
-W,H=760,420; b=[]
-b.append(poly([(150,110),(520,110),(520,135),(150,135)]))  # slab
-b.append(poly([(60,300),(660,300),(660,330),(60,330)]))  # plinth
-under=[(180+i*40,135) for i in range(9)]
-for x,y in under: b.append(circ(x,y,4,fill=BLUE)); b.append(line(x,y,x,y+14,c=BLUE,w=1,arrow=True))
-tops=[(80+i*40,300) for i in range(15)]
-for x,y in tops: b.append(circ(x,y,4,fill=TEAL))
-src=under[4]; hx=src[0]+0; hy=300
-b.append(circ(src[0],src[1],6,fill=BLUE,stroke='#fff',w=1.5))
-b.append(line(src[0],src[1]+3,hx,hy-2,c=BLUE,w=2,dash='5 4',arrow=True))
-b.append(circ(hx,hy,3.5,fill=CORAL))
-near=min(tops,key=lambda p:abs(p[0]-hx))
-b.append(circ(hx,hy,80,stroke=INK,w=1.2,dash='4 3'))
-b.append(circ(near[0],near[1],7,stroke=CORAL,w=2))
-b.append(t(hx+86,hy-58,'search 2s around the hit',size=12))
-b.append(t(40,388,'Landing (ringed): the nearest surfel to the hit that faces the same way as the hit triangle and lies lower than the source.',size=12))
-b.append(t(src[0]+12,src[1]+60,'ray straight down',fill=BLUE,size=12))
-b.append(t(40,30,'Drip landing: a ray down from a surfel facing sideways or down',weight=500))
-b.append(t(40,408,'If none lies within 2s, the search widens to 4s, 8s, 16s, then all surfels. Computed once per surfel, stored in the cache.',size=12))
+# 5. Drip landing: a drop that finds a surfel, and one that falls inside the mesh
+W,H=1060,465; b=[]; S=40   # S: one spacing
+def drop(x,y0,y1):
+    out=[circ(x,y0,6,fill=BLUE,stroke='#fff',w=1.5),line(x,y0+3,x,y1-2,c=BLUE,w=2,dash='5 4',arrow=True)]
+    return out+[circ(x,y1,2*S,stroke=INK,w=1.2,dash='4 3')]
+def surfel(x,y,nx,ny): return line(x,y,x+13*nx,y+13*ny,c=TEAL,w=1.2)+circ(x,y,4,fill=TEAL)
+b.append(t(40,30,'Lands: a surfel facing the drop lies within 2s',weight=500))
+b.append(poly([(110,90),(390,90),(390,115),(110,115)]))
+b.append(poly([(50,300),(450,300),(450,330),(50,330)]))
+for x in range(130,391,S): b.append(circ(x,115,4,fill=BLUE)); b.append(line(x,115,x,129,c=BLUE,w=1,arrow=True))
+for x in range(70,451,S): b.append(surfel(x,300,0,-1))
+b+=drop(250,115,300)
+b.append(circ(250,300,3.5,fill=CORAL)); b.append(circ(230,300,8,stroke=CORAL,w=2))
+b.append(t(262,190,'ray straight down',fill=BLUE,size=12)); b.append(t(336,258,'search 2s around the hit',size=12))
+b.append(t(40,432,'The drop lands on the ringed surfel: the nearest one that faces',size=12))
+b.append(t(40,449,'the same way as the surface it hit and lies lower than its source.',size=12))
+b.append(t(560,30,'Leaves the mesh: nothing within 2s faces the drop',weight=500))
+b.append(poly([(640,75),(800,75),(800,95),(640,95)]))
+outline=[(750,140),(820,140),(820,220),(1020,220),(1020,330),(620,330),(620,140),(690,140)]
+for (x0,y0),(x1,y1) in zip(outline,outline[1:]): b.append(line(x0,y0,x1,y1,c=INK,w=1.6))
+for x in (640,675,765,800): b.append(surfel(x,140,0,-1))
+for x in range(840,1011,S): b.append(surfel(x,220,0,-1))
+for x in range(640,1011,S): b.append(surfel(x,330,0,1))
+for y in (180,220,260,300): b.append(surfel(620,y,-1,0))
+b.append(surfel(820,180,1,0))
+for y in (250,290): b.append(surfel(1020,y,1,0))
+b+=drop(720,95,330)
+b.append(line(712,322,728,338,c=CORAL,w=2.5)); b.append(line(712,338,728,322,c=CORAL,w=2.5))
+b.append(t(850,275,'inside of the mesh',size=12))
+b.append(t(560,432,'The drop falls through a gap and hits the floor from inside. The surfels there',size=12))
+b.append(t(560,449,'face the other way (short lines are normals), so its water leaves the mesh.',size=12))
 save('Drip landing.svg',svg(W,H,''.join(b),'Drip landing'))
 
 # 6. Flow partition by slope
@@ -243,6 +254,31 @@ b+=panel(400,190,[0.2,0.45,0.9,1.05,1.1,0.6],'Steep: water gathers into a thread
 b.append(t(40,395,'Heights of a surfel (centre) and six neighbours one unit away horizontally; width = share of the water.',size=12))
 b.append(t(40,415,'Share ∝ (tan β_i)^p, tan β_i = drop / horizontal distance, p = 1.1 + 8.9·min(steepest tan β, 1). Higher neighbours get nothing.',size=12))
 save('Flow partition by slope.svg',svg(W,H,''.join(b),'Flow partition by slope'))
+
+# 6b. Downhill routing: two neighbours either side of the downhill direction
+W,H=760,440; b=[]
+def downhill_panel(ox,title,caption,single):
+    out=[t(ox,30,title,weight=500)]
+    cx,cy=ox+140,150; g=math.radians(82)   # downhill direction on the page, y down
+    lower=[(28,104),(66,112),(127,100),(168,108)]; higher=[(228,104),(300,110)]
+    left=min((a for a,_ in lower if a>=82)); right=max((a for a,_ in lower if a<82))
+    share={left:(82-right)/(left-right),right:(left-82)/(left-right)}
+    for a,r in lower+higher:
+        x,y=cx+r*math.cos(math.radians(a)),cy+r*math.sin(math.radians(a))
+        s=share.get(a,0)
+        if single and s: s=1 if s>0.5 else 0
+        if s: out.append(line(cx,cy,x,y,c=BLUE,w=1+16*s,op=0.85)); out.append(t(x+(14 if a<82 else -14),y+22,f'{s:.0%}','start' if a<82 else 'end',size=12))
+        else: out.append(line(cx,cy,x,y,c=INK,w=1,dash='3 3',op=0.6))
+        out.append(circ(x,y,5,fill=TEAL if (a,r) in lower else INK))
+    out.append(line(cx,cy,cx+150*math.cos(g),cy+150*math.sin(g),c=CORAL,w=1.6,arrow=True))
+    out.append(t(cx+150*math.cos(g)+6,cy+150*math.sin(g)+14,'downhill','middle',size=12,fill=CORAL))
+    out.append(circ(cx,cy,7,fill=TEAL,stroke='#fff',w=1.5))
+    for k,c in enumerate(caption): out.append(t(ox,350+18*k,c,size=12))
+    return out
+b+=downhill_panel(40,'Averaged water: split between two neighbours',['The two lower neighbours either side of the','downhill direction share the water, the closer','one in angle taking more.'],False)
+b+=downhill_panel(420,'Rivulets: all of it to one neighbour',['One neighbour takes everything: the one that','best corrects how far the path has strayed','from its wanted direction so far.'],True)
+b.append(circ(44,420,5,fill=TEAL)); b.append(t(56,424,'lower neighbour',size=12)); b.append(circ(174,420,5,fill=INK)); b.append(t(186,424,'higher neighbour: takes nothing',size=12))
+save('Downhill routing and rivulets.svg',svg(W,H,''.join(b),'Downhill routing and rivulets'))
 
 # 7. Crease crossing and low points
 W,H=800,470; b=[]

@@ -8,6 +8,15 @@ export interface Choice {
   readonly label: string;
 }
 
+export interface MaterialMenu {
+  readonly choices: readonly Choice[];
+  readonly value: string;
+  /** The years the chosen material has weathered. */
+  readonly years?: number;
+  /** The chosen material's own settings. */
+  readonly settings: ReadonlyArray<{ readonly param: string; readonly label: string; readonly choices: readonly Choice[]; readonly value: string }>;
+}
+
 export interface ControlsOptions {
   readonly modes: readonly Choice[];
   readonly mode: string;
@@ -18,6 +27,8 @@ export interface ControlsOptions {
   readonly caches: readonly string[];
   readonly cache: string;
   readonly radiusInSpacings: number;
+  /** Present when the cache has flow, which every material needs. */
+  readonly material?: MaterialMenu;
   /** Present when the cache has flow. */
   readonly flow?: { readonly routing: string; readonly dripThresholdDegrees: number };
 }
@@ -28,6 +39,10 @@ export interface ControlsHandlers {
   debugView(value: string): void;
   quantity(value: string): void;
   radius(inSpacings: number): void;
+  /** Chooses a material, or none for an empty string. */
+  material(value: string): void;
+  materialYears(years: number): void;
+  materialSetting(param: string, value: string): void;
   routing(mode: string): void;
   dripThreshold(degrees: number): void;
   view(name: FixedView): void;
@@ -40,6 +55,10 @@ export type FixedView = 'front' | 'side' | 'threeQuarter';
 export interface Controls {
   /** Shows `value` as the chosen mode, without calling the handler. */
   setMode(value: string): void;
+  /** Shows a newly weathered material and the quantities it brings, without calling a handler. */
+  setMaterial(material: MaterialMenu, quantities: readonly Choice[], quantity: string): void;
+  /** Dims the controls while the page works. */
+  setBusy(busy: boolean): void;
   /** Replaces the status lines at the foot of the panel. */
   setStatus(lines: readonly string[]): void;
 }
@@ -51,14 +70,18 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
   return e;
 }
 
-function select(choices: readonly Choice[], value: string, onChange: (value: string) => void): HTMLSelectElement {
-  const s = element('select');
-  for (const choice of choices) {
+function setChoices(s: HTMLSelectElement, choices: readonly Choice[], value: string): void {
+  s.replaceChildren(...choices.map((choice) => {
     const option = element('option', undefined, choice.label);
     option.value = choice.value;
-    s.append(option);
-  }
+    return option;
+  }));
   s.value = value;
+}
+
+function select(choices: readonly Choice[], value: string, onChange: (value: string) => void): HTMLSelectElement {
+  const s = element('select');
+  setChoices(s, choices, value);
   s.addEventListener('change', () => onChange(s.value));
   return s;
 }
@@ -92,6 +115,9 @@ function button(text: string, onClick: () => void): HTMLButtonElement {
   return b;
 }
 
+/** The end of the years slider, unless the URL asks for more. */
+const MOST_YEARS = 150;
+
 export function createControls(root: HTMLElement, options: ControlsOptions, on: ControlsHandlers, spacing: number): Controls {
   const panel = element('div', 'panel');
   panel.hidden = true;
@@ -120,6 +146,22 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
     more.classList.toggle('active', !panel.hidden);
   });
   bar.append(segments, quantity, more);
+
+  const materialSection = ({ choices, value, years, settings }: MaterialMenu) => {
+    const children: HTMLElement[] = [select(choices, value, on.material)];
+    if (years !== undefined) {
+      children.push(slider((y) => `Years: ${y}`, { min: 1, max: Math.max(MOST_YEARS, years), step: 1, value: Math.max(1, Math.round(years)) }, on.materialYears));
+    }
+    for (const setting of settings) {
+      const s = select(setting.choices, setting.value, (v) => on.materialSetting(setting.param, v));
+      s.setAttribute('aria-label', setting.label);
+      children.push(s);
+    }
+    return section('Material', ...children);
+  };
+  let materialShown = options.material?.value;
+  let materialShownIn = options.material && materialSection(options.material);
+  if (materialShownIn) panel.append(materialShownIn);
 
   panel.append(section('Debug view', select(options.debugViews, options.debugView, on.debugView)));
 
@@ -166,6 +208,16 @@ export function createControls(root: HTMLElement, options: ControlsOptions, on: 
 
   return {
     setMode,
+    setMaterial(material, quantities, shown) {
+      setChoices(quantity, quantities, shown);
+      // The same material keeps its controls, so a slider moved by keyboard keeps the focus.
+      if (material.value === materialShown) return;
+      const section = materialSection(material);
+      materialShownIn?.replaceWith(section);
+      materialShownIn = section;
+      materialShown = material.value;
+    },
+    setBusy: (busy) => { root.classList.toggle('busy', busy); },
     setStatus(lines) {
       status.replaceChildren(...lines.map((line) => element('div', undefined, line)));
     },
