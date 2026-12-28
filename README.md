@@ -1,13 +1,18 @@
-# Copper patina simulation
+# Weathering simulation: metal patina and forest stone
 
-A prototype that tests whether rain delivery and surface water flow alone reproduce the pattern of patina on an outdoor copper statue: green where rain washes the surface, dark where it is sheltered, streaks where runoff collects.
+Ages a 3D model outdoors, year by year, from where rain lands on it and where the water runs. Two materials weather from the same rain, sky and water:
+
+- **Metal patina**: bronze or copper that turns green where rain washes it, stays dark where it is sheltered, and gets pale tracks where water runs down. See [Metal patina](#metal-patina).
+- **Forest stone**: stone in a damp forest that grows moss and lichen and loses its clean surface. See [Forest stone](#forest-stone).
+
+The project began as a test of one idea: that rain and running water alone explain the pattern of patina on a copper statue. They explain where the green and dark zones fall. To look like the bronze statue in Osaka it was compared with, the metal also needed water that runs in separate rivulets, soot, and metal that corrodes unevenly.
 
 The surface is represented by **surfels**: points sampled evenly over the mesh, each standing for the patch of surface nearest to it. Water moves between neighbouring surfels, so the simulation never depends on the mesh's triangles or on a UV layout.
 
 The work is split in two:
 
 - **Precompute** (Node): everything that depends only on the mesh and the surfel spacing, written once to a cache folder.
-- **Page** (browser): loads a cache and displays it.
+- **Page** (browser): loads a cache, routes the water, weathers the chosen material and displays it.
 
 ## Running it
 
@@ -30,8 +35,11 @@ tailscale serve reset        # stop serving
 
 ```sh
 scripts/download-happy-buddha.sh
-npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.0005
+npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.0005    # maps and forest stone
+npm run precompute -- meshes/happy_recon/happy_vrip.ply --spacing 0.00025   # metal patina
 ```
+
+The metal needs the finer cache: at the default height of 1.8 m, spacing 0.0005 puts surfels 4.5 mm apart, too coarse for rivulets 5 mm wide, so the tracks look speckled. Spacing 0.00025 puts them 2.25 mm apart: 548,000 surfels, which took 12 minutes to precompute on one cloud CPU core.
 
 The Buddha comes from the [Stanford 3D Scanning Repository](https://graphics.stanford.edu/data/3Dscanrep/), free for research use with acknowledgement. It isn't committed.
 
@@ -145,7 +153,7 @@ Water also **drips from a free edge**: the lip of a knife edge, a fin or a thin 
 
 The **sweep order** is a topological order of the edges: the water surface never rises along an edge, and each edge leads to a lower water surface, or down the film's potential at the same one, so the graph has no cycles and one sweep routes a rain event, conserving water: the rain in equals the water pooled plus the water dripping off the mesh.
 
-## Patina
+## Metal patina
 
 With `patina=<years>` in the URL, the page ages the metal year by year from bare bronze and shows its colour (`src/patina/`). The quantity picker also gets the thickness of each layer.
 
@@ -169,7 +177,7 @@ Oxide and green rates are set from measured century-old roofs. The soot rate, th
 | `uneven` | strength of the uneven metal; 0 turns it off | 0.85 |
 | `seed` | picks different tracks | 1 |
 
-Tracks need surfels at most half a rivulet width apart. The cached dragon and teapot are coarser than that at a height of 1.8 m, so their tracks look speckled.
+Tracks need surfels at most half a rivulet width apart. At a height of 1.8 m, of the spacings suggested in [Running it](#running-it) only the Buddha at 0.00025 is fine enough; tracks on the others look speckled.
 
 ## Forest stone
 
@@ -238,7 +246,7 @@ Evaluating the field in the mesh's own fragment shader would repeat the lookup f
 
 One bar along the bottom holds the Field / Surfels / Debug toggle, the quantity picker and a **More** button that opens the panel: the material with its years and settings (only the chosen material runs, and the last picture stays up until the new one is ready), the debug view (choosing one switches to Debug), kernel radius (one to four spacings), the Flow controls (routing mode and drip threshold, which rebuild the flow graph and reroute the rain), fixed views (front, side, three-quarter from above), the cache, and **Save PNG**, which saves the frame with a caption naming the quantity, its colour range and the parameters. The panel also shows the last redraw's time. Drag to orbit, pinch or scroll to zoom, and two-finger drag or right-drag to pan.
 
-URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Patina](#patina)). `stone=40` shows 40 years as stone in a forest (see [Forest stone](#forest-stone)).
+URL parameters: `cache` (a folder name from `index.json`), `attribute` (the quantity), `mode` (`field`, `surfels` or `debug`), `debug` (`points`, `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in spacings), `view` (`front`, `side` or `threeQuarter`) and `routing` (`downhill`, `adaptive`, `multiple` or `single`). `patina=60` adds 60 years of patina, with its own settings (see [Metal patina](#metal-patina)). `stone=40` shows 40 years as stone in a forest (see [Forest stone](#forest-stone)).
 
 ## Rays
 
