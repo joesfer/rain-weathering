@@ -2,7 +2,7 @@
   "name": "copper-patina-simulation",
   "version": "0.1.0",
   "private": true,
-  "description": "Surfel-based rain and surface-flow simulation for copper patina, explored in the browser.",
+  "description": "Weathers metal and stone models from surfel-based rain and surface flow, explored in the browser.",
   "type": "module",
   "scripts": {
     "dev": "vite",
