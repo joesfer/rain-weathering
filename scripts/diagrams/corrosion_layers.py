@@ -16,7 +16,7 @@ os.makedirs(out, exist_ok=True)
 
 INK = '#8a8a8a'
 LINES = [('oxide', 'oxide', '#BA7517'), ('green', 'green patina', '#1D9E75'), ('soot', 'soot', '#7F77DD')]
-plt.rcParams.update({'svg.fonttype': 'none', 'font.family': 'sans-serif', 'font.size': 10,
+plt.rcParams.update({'svg.fonttype': 'none', 'svg.hashsalt': 'copper-patina', 'font.family': 'sans-serif', 'font.size': 10,
                      'text.color': INK, 'axes.labelcolor': INK, 'xtick.color': INK, 'ytick.color': INK, 'axes.edgecolor': INK})
 fig, axes = plt.subplots(2, 3, figsize=(9.6, 3.9), sharex=True, height_ratios=[6, 1], layout='constrained')
 top = max(max(s[k]) for s in series for k, _, _ in LINES) * 1.08
@@ -33,5 +33,5 @@ for k, s in enumerate(series):
 axes[0, 0].set_ylabel('thickness, µm')
 axes[1, 0].set_ylabel('colour')
 axes[0, 2].legend(frameon=False, loc='upper right', labelcolor=INK)
-fig.savefig(out + 'Corrosion layers over a century.svg', transparent=True)
+fig.savefig(out + 'Corrosion layers over a century.svg', transparent=True, metadata={'Date': None})
 print('wrote', out)

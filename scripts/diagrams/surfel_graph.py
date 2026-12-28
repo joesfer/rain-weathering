@@ -151,7 +151,7 @@ ax.text(0.205, -0.17, 'downhill', rotation=90, ha='right', va='center', fontsize
 ax.set_aspect('equal'); ax.set_xticks([]); ax.set_yticks([])
 ax.set_xlim(-0.23, 0.23)
 ax.set_title('From undirected links (grey) to the directed flow graph (red), rebuilt on every routing or threshold change\n'
-             'Each surfel keeps only links to neighbours with a lower water surface and splits its water between the two either side of downhill; arrow width = share.\n'
+             'Each surfel sends its water to the two lower neighbours either side of downhill; arrow width = share.\n'
              'The water surface never rises along an edge, so one sweep routes it.',
              fontsize=9, loc='left')
 plt.tight_layout(); plt.savefig(OUT + 'Directed flow graph.svg', bbox_inches='tight', metadata={'Date': None}); plt.close()
