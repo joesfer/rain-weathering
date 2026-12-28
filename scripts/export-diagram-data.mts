@@ -10,7 +10,7 @@ import { createCantilever } from '../src/mesh/cantilever.ts';
 import { buildNeighbourGraph } from '../src/surfels/neighbourGraph.ts';
 import { sampleSurfels } from '../src/surfels/sampling.ts';
 import { findDripLandings } from '../src/flow/dripLanding.ts';
-import { buildFlowGraph, prepareFlowSurface } from '../src/flow/flowGraph.ts';
+import { buildFlowGraph, defaultFlowOptions, prepareFlowSurface } from '../src/flow/flowGraph.ts';
 
 const out = process.argv[2];
 if (!out) throw new Error('usage: export-diagram-data.mts <out.json>');
@@ -29,10 +29,12 @@ const surface = prepareFlowSurface({
   neighbourRadius: 2 * spacing,
 });
 const graph = buildFlowGraph(surface);
+const bySlope = buildFlowGraph(surface, { ...defaultFlowOptions, routing: 'adaptive' });
 writeFileSync(out, JSON.stringify({
   spacing,
   P: Array.from(surfels.positions), N: Array.from(surfels.normals),
   no: Array.from(neighbours.offsets), ni: Array.from(neighbours.indices),
   fo: Array.from(surface.flowOffsets), fi: Array.from(surface.flowIndices),
+  so: Array.from(bySlope.offsets), st: Array.from(bySlope.targets), sf: Array.from(bySlope.fractions),
   go: Array.from(graph.offsets), gt: Array.from(graph.targets), gf: Array.from(graph.fractions),
 }));
