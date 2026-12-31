@@ -1,7 +1,8 @@
 {
-  "name": "copper-patina-simulation",
+  "name": "rain-weathering",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Weathers metal and stone models from surfel-based rain and surface flow, explored in the browser.",
   "type": "module",
   "scripts": {
@@ -10,11 +11,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "precompute": "tsx src/precompute/precompute.ts",
+    "figures:bake": "tsx scripts/bake-figure-scenes.mts figures/public",
+    "figures:dev": "npm run figures:bake && vite --config figures/vite.config.ts",
+    "figures:build": "npm run figures:bake && vite build --config figures/vite.config.ts",
     "diagrams": "sh scripts/draw-diagrams.sh docs/diagrams"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/joesfer/copper-patina-simulation.git"
+    "url": "git+https://github.com/joesfer/rain-weathering.git"
   },
   "dependencies": {
     "three": "^0.187.0",
