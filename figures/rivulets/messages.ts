@@ -1,16 +1,8 @@
-import type { FigureScene } from '../scene.ts';
+import type { Paths } from '../shared/drops.ts';
+import type { FigureScene } from '../shared/scene.ts';
 
 /** How water leaves a surfel: all of it to one neighbour, or shared between two. */
 export type Water = 'rivulets' | 'averaged';
-
-/** Where water goes from each surfel, in the flow graph's layout. */
-export interface Paths {
-  readonly fate: Uint8Array;
-  readonly offsets: Uint32Array;
-  readonly targets: Uint32Array;
-  /** One set of shares for each time the rivulets move, `yearsPerMove` apart. */
-  readonly fractions: readonly Float32Array[];
-}
 
 export interface WeatheredFrames {
   readonly water: Water;
@@ -19,7 +11,8 @@ export interface WeatheredFrames {
    * colour, then how much bare metal still shows.
    */
   readonly frames: Uint8Array;
-  readonly paths: Paths;
+  /** The water's paths each time the rivulets move, `YEARS_PER_MOVE` apart. */
+  readonly paths: readonly Paths[];
 }
 
 export type FromWorker =

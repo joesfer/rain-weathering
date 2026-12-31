@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Which parts of a teapot the rain reaches</title>
+    <link rel="stylesheet" href="./shared/figure.css" />
+  </head>
+  <body>
+    <canvas id="view" tabindex="0" aria-label="A teapot coloured by how much rain lands on it. Drag sideways, or use the left and right arrow keys, to turn it."></canvas>
+    <p id="status" role="status">Loading…</p>
+    <div class="controls">
+      <div class="choice" id="air" role="group" aria-label="Wind">
+        <button type="button" data-choice="wind">Wind</button>
+        <button type="button" data-choice="calm">Still air</button>
+      </div>
+      <div class="player">
+        <button type="button" id="play">Pause</button>
+        <input type="range" id="slider" min="0" max="1" step="any" value="0" aria-label="Wind direction" />
+        <output id="at" for="slider"></output>
+      </div>
+    </div>
+    <script type="module" src="./rain/main.ts"></script>
+  </body>
+</html>

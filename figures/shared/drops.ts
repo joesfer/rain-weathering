@@ -1,7 +1,23 @@
 import { BufferAttribute, BufferGeometry, DynamicDrawUsage, NormalBlending, Points, ShaderMaterial } from 'three';
 import { SurfelFate } from '../../src/flow/flowGraph.ts';
-import type { FigureScene } from '../scene.ts';
-import type { Paths } from './messages.ts';
+import type { FigureScene } from './scene.ts';
+import { pixelsPerUnit } from './stage.ts';
+
+/** Where water goes from each surfel, in the flow graph's layout. */
+export interface Paths {
+  readonly fate: Uint8Array;
+  readonly offsets: Uint32Array;
+  readonly targets: Uint32Array;
+  readonly fractions: ArrayLike<number>;
+}
+
+export interface DropOptions {
+  readonly count: number;
+  /** In model units: a drop's width, and how far it runs in a second. */
+  readonly size: number;
+  readonly speed: number;
+  readonly gravity: number;
+}
 
 /**
  * Drops that follow the paths the simulation computed. They only show those
@@ -11,30 +27,33 @@ import type { Paths } from './messages.ts';
  * random by its share, so many drops together spread as the shares say.
  */
 
-const DROPS = 1000;
 /** Points in a drop's tail, and the seconds between them. */
 const TAIL = 12;
 const TAIL_STEP = 0.03;
-/** In model units, where the teapot is 0.2 tall. */
-const SPEED = 0.055;
-const GRAVITY = 0.5;
 
 export class Drops {
   readonly points: Points;
-  private readonly at = new Uint32Array(DROPS);
-  private readonly next = new Int32Array(DROPS);
-  private readonly along = new Float32Array(DROPS);
-  private readonly fallSpeed = new Float32Array(DROPS);
-  private readonly wait = new Float32Array(DROPS);
-  private readonly tail = new Float32Array(DROPS * TAIL * 3);
-  private readonly attribute = new BufferAttribute(this.tail, 3).setUsage(DynamicDrawUsage);
+  private readonly count: number;
+  private readonly at: Uint32Array;
+  private readonly next: Int32Array;
+  private readonly along: Float32Array;
+  private readonly fallSpeed: Float32Array;
+  private readonly wait: Float32Array;
+  private readonly tail: Float32Array;
+  private readonly attribute: BufferAttribute;
   private readonly rainUpTo: Float64Array;
   private sinceTailStep = 0;
   private paths: Paths | undefined;
-  private fractions: Float32Array = new Float32Array();
-  private readonly material: ShaderMaterial;
 
-  constructor(private readonly scene: FigureScene) {
+  constructor(private readonly scene: Pick<FigureScene, 'positions' | 'normals' | 'areas' | 'landedRain' | 'spacing'>, private readonly options: DropOptions) {
+    const drops = (this.count = options.count);
+    this.at = new Uint32Array(drops);
+    this.next = new Int32Array(drops);
+    this.along = new Float32Array(drops);
+    this.fallSpeed = new Float32Array(drops);
+    this.wait = new Float32Array(drops);
+    this.tail = new Float32Array(drops * TAIL * 3);
+    this.attribute = new BufferAttribute(this.tail, 3).setUsage(DynamicDrawUsage);
     const count = scene.areas.length;
     this.rainUpTo = new Float64Array(count);
     let sum = 0;
@@ -42,18 +61,18 @@ export class Drops {
 
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', this.attribute);
-    geometry.setAttribute('age', new BufferAttribute(Float32Array.from({ length: DROPS * TAIL }, (_, i) => (i % TAIL) / (TAIL - 1)), 1));
-    this.material = new ShaderMaterial({
+    geometry.setAttribute('age', new BufferAttribute(Float32Array.from({ length: this.count * TAIL }, (_, i) => (i % TAIL) / (TAIL - 1)), 1));
+    const material = new ShaderMaterial({
       transparent: true, depthWrite: false, blending: NormalBlending,
-      uniforms: { pixelsPerUnit: { value: 1 } },
+      uniforms: { pixelsPerUnit, size: { value: options.size } },
       vertexShader: `
         attribute float age;
-        uniform float pixelsPerUnit;
+        uniform float pixelsPerUnit, size;
         varying float fade;
         void main() {
           vec4 view = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * view;
-          gl_PointSize = max(1.5, mix(0.0026, 0.0012, age) * pixelsPerUnit * projectionMatrix[1][1] / gl_Position.w);
+          gl_PointSize = max(1.5, size * mix(1.0, 0.46, age) * pixelsPerUnit / gl_Position.w);
           fade = 1.0 - age;
         }`,
       fragmentShader: `
@@ -65,23 +84,16 @@ export class Drops {
           gl_FragColor = vec4(colour, (0.12 + 0.88 * fade * fade) * smoothstep(1.0, 0.6, r));
         }`,
     });
-    this.points = new Points(geometry, this.material);
+    this.points = new Points(geometry, material);
     this.points.frustumCulled = false;
     this.points.renderOrder = 1;
     // Spread the first drops over a few seconds, or they would move as a wave.
-    for (let d = 0; d < DROPS; d++) this.land(d, 5 * Math.random());
+    for (let d = 0; d < this.count; d++) this.land(d, 5 * Math.random());
   }
 
   /** Follow these paths from now on. Drops on their way carry on from where they are. */
-  follow(paths: Paths, move: number): void {
-    const fractions = paths.fractions[Math.min(move, paths.fractions.length - 1)];
-    if (this.fractions === fractions) return;
+  follow(paths: Paths): void {
     this.paths = paths;
-    this.fractions = fractions;
-  }
-
-  setPixelsPerUnit(halfHeightInPixels: number): void {
-    this.material.uniforms.pixelsPerUnit.value = halfHeightInPixels;
   }
 
   step(seconds: number): void {
@@ -89,7 +101,7 @@ export class Drops {
     this.sinceTailStep += seconds;
     const shift = this.sinceTailStep >= TAIL_STEP;
     if (shift) this.sinceTailStep = 0;
-    for (let d = 0; d < DROPS; d++) {
+    for (let d = 0; d < this.count; d++) {
       if (shift) this.tail.copyWithin(3 * TAIL * d + 3, 3 * TAIL * d, 3 * TAIL * (d + 1) - 3);
       this.move(d, seconds);
     }
@@ -106,7 +118,7 @@ export class Drops {
     const head = 3 * TAIL * d;
     if (this.fallSpeed[d] > 0) {
       // Falling onto another surfel, or off the teapot onto the ground.
-      this.fallSpeed[d] += GRAVITY * seconds;
+      this.fallSpeed[d] += this.options.gravity * seconds;
       this.tail[head + 1] -= this.fallSpeed[d] * seconds;
       const j = this.next[d];
       if (this.tail[head + 1] > (j < 0 ? 0 : p[3 * j + 1])) return;
@@ -115,7 +127,7 @@ export class Drops {
       this.fallSpeed[d] = 0;
       return this.choose(d);
     }
-    let travel = SPEED * seconds;
+    let travel = this.options.speed * seconds;
     while (travel > 0) {
       const i = this.at[d], j = this.next[d];
       const length = Math.max(1e-6, Math.hypot(p[3 * j] - p[3 * i], p[3 * j + 1] - p[3 * i + 1], p[3 * j + 2] - p[3 * i + 2]));
@@ -137,7 +149,7 @@ export class Drops {
 
   /** Picks where the drop goes from the surfel it has reached. */
   private choose(d: number): void {
-    const { fate, offsets, targets } = this.paths!;
+    const { fate, offsets, targets, fractions } = this.paths!;
     const i = this.at[d];
     this.along[d] = 0;
     if (fate[i] === SurfelFate.pool) return this.land(d, 0);
@@ -147,7 +159,7 @@ export class Drops {
       return;
     }
     let share = Math.random(), k = offsets[i];
-    while (k < offsets[i + 1] - 1 && (share -= this.fractions[k]) > 0) k++;
+    while (k < offsets[i + 1] - 1 && (share -= fractions[k]) > 0) k++;
     this.next[d] = targets[k];
     if (fate[i] === SurfelFate.drip) this.fallSpeed[d] = 1e-3;
   }

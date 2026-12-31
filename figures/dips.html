@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dips that fill and spill</title>
+    <link rel="stylesheet" href="./shared/figure.css" />
+  </head>
+  <body>
+    <canvas id="view" tabindex="0" aria-label="A sloping stone slab with two hollows, in the rain. Drag sideways, or use the left and right arrow keys, to turn it."></canvas>
+    <p id="status" role="status">Loading…</p>
+    <div class="controls">
+      <div class="choice" id="dips" role="group" aria-label="What dips do">
+        <button type="button" data-choice="filled">Dips fill and spill</button>
+        <button type="button" data-choice="empty">Dips keep the water</button>
+      </div>
+      <output id="share" class="wide"></output>
+    </div>
+    <script type="module" src="./dips/main.ts"></script>
+  </body>
+</html>
