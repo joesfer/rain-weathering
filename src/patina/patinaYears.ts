@@ -47,6 +47,11 @@ export interface PatinaOptions {
    */
   yearsToShift: number;
   years: number;
+  /**
+   * Whether water runs in separate rivulets. False sends the flow graph's
+   * average over all paths down instead, to show why that is not enough.
+   */
+  separateRivulets: boolean;
   /** Share of each year's rain that is wind-driven rather than calm. */
   windShare: number;
   /**
@@ -75,6 +80,7 @@ export const defaultPatinaOptions: PatinaOptions = {
   wanderDegrees: 25,
   yearsToShift: 120,
   years: 60,
+  separateRivulets: true,
   windShare: 0.5,
   unevenness: 0.85,
   patchMetres: 0.1,
@@ -109,7 +115,7 @@ export interface PatinaYear {
   readonly landed: Float64Array;
   /** Water running past each surfel per unit rivulet width, as metres of open level ground whose rain it carries. */
   readonly runoff: Float64Array;
-  /** The flow graph the water was routed over this year, with one target per surfel. */
+  /** The flow graph the water was routed over this year; with separate rivulets, each surfel has one target. */
   readonly graph: FlowGraph;
   /** The water routed over `graph`. */
   readonly routed: RoutedWater;
@@ -128,9 +134,11 @@ export function runPatina(inputs: WeatheringInputs, options: PatinaOptions = def
   const landed = meanRain(inputs, options.windShare);
   const rain = landed.map((perArea, i) => perArea * areas[i]);
 
-  const gatherAt = prepareRivulets(inputs.graph, positions, normals, {
-    width, wanderLength: options.wanderLengthMetres * scale, wanderDegrees: options.wanderDegrees, seed: options.seed,
-  });
+  const gatherAt = options.separateRivulets
+    ? prepareRivulets(inputs.graph, positions, normals, {
+      width, wanderLength: options.wanderLengthMetres * scale, wanderDegrees: options.wanderDegrees, seed: options.seed,
+    })
+    : () => inputs.graph;
   const underRivulet = surfelsWithin(positions, normals, count, width / 2);
 
   const settling = new Float32Array(count);
@@ -164,7 +172,7 @@ export function runPatina(inputs: WeatheringInputs, options: PatinaOptions = def
   let water = waterAfter(0);
   let last!: PatinaYear;
   for (let year = 1; year <= options.years; year++) {
-    if (year > 1 && (year - 1) % YEARS_PER_MOVE === 0 && options.yearsToShift !== Infinity) water = waterAfter(year - 1);
+    if (year > 1 && (year - 1) % YEARS_PER_MOVE === 0 && options.yearsToShift !== Infinity && options.separateRivulets) water = waterAfter(year - 1);
     corrodeOneYear(layers, water.conditions, options.rates);
     last = { year, layers, landed, runoff: water.runoff, graph: water.graph, routed: water.routed };
     onYear?.(last);

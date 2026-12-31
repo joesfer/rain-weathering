@@ -70,6 +70,19 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 `npm run diagrams` redraws every diagram in this README into `docs/diagrams/` as SVG. It needs python3 with numpy and matplotlib. The surfel-graph, flow-graph and water-adds-up diagrams run the real sampling and flow code on the cantilever first (`scripts/export-diagram-data.mts`), and the corrosion diagram runs the real corrosion rules (`scripts/export-corrosion-data.mts`), so regenerating them after a code change shows what the code now does. The scripts are `scripts/draw-method-diagrams.py` (hand-drawn geometry) and `scripts/diagrams/` (what water does, surfel graph, water adding up, averaging, hash grid, mesh sampling, corrosion layers). The Obsidian notes embed the same files, renamed with a "Copper Patina — " prefix, or "Weathering by Water — " for the three made for the write-up (what water does, water adds up, averaging hides the tracks).
 
+### Figures for the write-up
+
+`figures/` holds small live figures to embed in a web page, each an HTML page of its own. They run the simulation code from `src/` in a worker and draw with WebGL 2, so they work in browsers without WebGPU.
+
+```sh
+npm run figures:dev      # then open /rivulets.html
+npm run figures:build    # writes dist/figures/
+```
+
+- **Rivulets** (`figures/rivulets.html`): a bronze teapot 25 cm tall over 100 years, with the water in separate rivulets or averaged. Drops follow the paths of the flow graph. The simulation itself has no moving water, so their speed means nothing. Add `?water=averaged` to start with averaged water.
+
+Ray casting and sampling are too slow for a reader to wait for, so `scripts/bake-figure-scenes.mts` does those beforehand; the flow graph, the rivulets and the corrosion are worked out in the page. A push to `main` publishes the figures with GitHub Pages (`.github/workflows/figures.yml`), once Pages is set to build from GitHub Actions in the repository's settings.
+
 ## Test scenes
 
 - **Cantilever** (`src/mesh/cantilever.ts`): a slab on a post above a plinth, and a thin plane inclined at 30°. Its geometry gives known answers that the tests check: the slab's top is exposed, its underside sheltered, drips from the underside land on the plinth, and water on the incline runs straight down.
@@ -279,3 +292,7 @@ On a million-triangle mesh it casts about 250,000 incoherent rays a second on on
 `src/rain/windDirections.ts` makes a rain event with any wind direction from the two nearest precomputed ones, weighted by angular distance.
 
 Direction sets are stratified (Hammersley points, shifted per surfel by a seeded random offset), so they cover each hemisphere or cone evenly without every surfel sharing the same directions. Rain uses 32 rays per surfel per wind direction by default, set with `--rain-rays`. Both counts are recorded in the manifest's `rain` section. Directions that can't reach the sky (below the horizon, or rain arriving behind the surface) are never cast, which leaves about 260 rays per surfel with the defaults: some five minutes for 300,000 surfels at 250,000 rays a second.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The Stanford models are not part of the repository and keep [their own terms](https://graphics.stanford.edu/data/3Dscanrep/).

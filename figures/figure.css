@@ -1,0 +1,27 @@
+/* Shared by every figure. One light ground, so a figure looks the same in a light or a dark page. */
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #e9e7e2; color: #26241f; font: 16px/1.4 -apple-system, system-ui, sans-serif;
+}
+#view { flex: 1; width: 100%; min-height: 0; display: block; touch-action: pan-y; cursor: grab; }
+#view:active { cursor: grabbing; }
+:focus-visible { outline: 2px solid #1f6f63; outline-offset: -2px; }
+#status { position: absolute; inset: 40% 16px auto; margin: 0; text-align: center; }
+#status[hidden] { display: none; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 20px; padding: 12px 16px; background: #dcd9d2; }
+.choice { display: flex; }
+.years { display: flex; flex: 1 1 280px; min-width: 0; align-items: center; gap: 12px; }
+button {
+  min-height: 44px; padding: 0 14px; border: 1px solid #a5a096; border-radius: 8px;
+  background: #f4f2ee; color: inherit; font: inherit; cursor: pointer; white-space: nowrap;
+}
+.choice button + button { margin-left: -1px; border-radius: 0 8px 8px 0; }
+.choice button:first-child { border-radius: 8px 0 0 8px; }
+button[aria-pressed="true"] { background: #1f6f63; border-color: #1f6f63; color: #fff; }
+#play { min-width: 76px; }
+input[type="range"] { flex: 1 1 0; width: 0; min-width: 0; height: 44px; margin: 0; accent-color: #1f6f63; }
+output { min-width: 66px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .choice { flex: 1; } .choice button { flex: 1; } .years { flex-basis: 100%; } }

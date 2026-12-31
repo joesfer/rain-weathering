@@ -4,6 +4,9 @@ dist/
 # Precomputed surfel caches are regenerated with `npm run precompute`.
 public/cache/
 
+# Scenes for the write-up's figures are baked with `npm run figures:bake`.
+figures/public/
+
 # Downloaded meshes are not committed.
 meshes/
 
