@@ -4,6 +4,7 @@ import { FieldPass } from './fieldPass.ts';
 import { FrameUniforms } from './frameUniforms.ts';
 import { GBuffer, GBufferPass, type MeshBuffers } from './gbufferPass.ts';
 import type { GpuContext } from './gpuContext.ts';
+import { SkyPass, type Sky } from './skyPass.ts';
 import { StonePass, type StoneSurface } from './stonePass.ts';
 import { SurfelBuffers } from './surfelBuffers.ts';
 import { SurfelDiscs } from './surfelDiscs.ts';
@@ -37,6 +38,8 @@ export interface RendererInputs {
  * - Debug vertex transfer: the mesh with CPU-evaluated vertex colours.
  * - Debug flow lines: G-buffer, plain grey mesh, then the flow graph's edges.
  * - Debug holes: as Field, greyed, with holes highlighted.
+ *
+ * A sky, if one is chosen, then fills the pixels left empty in any of them.
  */
 export class Renderer {
   readonly frame: FrameUniforms;
@@ -48,6 +51,9 @@ export class Renderer {
   private readonly fieldPass: FieldPass;
   private readonly discs: SurfelDiscs;
   private readonly stonePass: StonePass;
+  private readonly skyPass: SkyPass;
+  /** What to draw behind the model. */
+  sky: Sky = 'none';
   /** The forest stone to draw in Field mode instead of a quantity. */
   stone?: StoneSurface;
   private gbufferStale = true;
@@ -62,6 +68,7 @@ export class Renderer {
     this.discs = new SurfelDiscs(device, format, this.frame, this.surfels, inputs.spacing);
     this.vertexTransfer = new VertexTransferView(device, format, this.frame, inputs.mesh, inputs.vertexPositions, inputs.vertexNormals);
     this.stonePass = new StonePass(device, format, this.frame, this.surfels, inputs.mesh, inputs.vertexPositions, inputs.vertexNormals);
+    this.skyPass = new SkyPass(device, format, this.frame);
     if (inputs.hasFlow) {
       this.flowLines = new FlowLines(device, format, this.frame, inputs.surfelPositions, inputs.surfelNormals, inputs.spacing);
     }
@@ -78,9 +85,13 @@ export class Renderer {
    */
   encode(encoder: GPUCommandEncoder, target: GPUTexture, camera: THREE.PerspectiveCamera, pixelRatio: number, cameraMoved: boolean, display: DisplayChoice): void {
     const view = target.createView();
-    const { mode, debugView } = display;
-    const overlays = mode === 'surfels' || (mode === 'debug' && (debugView === 'points' || debugView === 'flowLines'));
     if (cameraMoved) this.frame.update(camera, target.width, target.height, pixelRatio);
+    this.encodeModel(encoder, view, cameraMoved, display);
+    if (this.sky !== 'none') this.skyPass.encode(encoder, this.gbuffer, view, this.sky);
+  }
+
+  private encodeModel(encoder: GPUCommandEncoder, view: GPUTextureView, cameraMoved: boolean, { mode, debugView }: DisplayChoice): void {
+    const overlays = mode === 'surfels' || (mode === 'debug' && (debugView === 'points' || debugView === 'flowLines'));
 
     if (mode === 'debug' && debugView === 'vertexTransfer') {
       this.vertexTransfer.encode(encoder, this.gbuffer, view);

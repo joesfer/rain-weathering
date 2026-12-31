@@ -6,8 +6,9 @@
  * URL parameters: `cache` (a folder under /cache), `attribute` (the quantity
  * shown), `mode` (`field`, `surfels` or `debug`), `debug` (`points`,
  * `vertexTransfer`, `flowLines` or `holes`), `radius` (the kernel radius in
- * spacings), `view` (`front`, `side` or `threeQuarter`) and `routing`
- * (`downhill`, `adaptive`, `multiple` or `single`). `patina` and `stone`, with
+ * spacings), `view` (`front`, `side` or `threeQuarter`), `routing`
+ * (`downhill`, `adaptive`, `multiple` or `single`) and `sky` (`none`,
+ * `overcast` or `forest`, drawn behind the model). `patina` and `stone`, with
  * their own parameters, are described in `patina/patinaView.ts` and
  * `stone/stoneView.ts`.
  */
@@ -29,6 +30,7 @@ import { buildLookupGrid, reorderValues } from './lookupGrid.ts';
 import type { Material, MaterialView } from './materialView.ts';
 import { encodeFrameCopy, savePng } from './pngExport.ts';
 import { Renderer, type DebugView, type DisplayChoice, type DisplayMode } from './renderer.ts';
+import { SKIES } from './skyPass.ts';
 import { loadSurfels, type SurfelAttribute } from './surfelAttributes.ts';
 import { pick } from './urlParams.ts';
 
@@ -109,6 +111,7 @@ async function main(): Promise<void> {
     spacing,
     hasFlow: flow !== null,
   });
+  renderer.sky = pick(params.get('sky'), SKIES, 'none');
 
   const state = {
     quantity: attributes!.has(params.get('attribute') ?? '') ? params.get('attribute')! : initialQuantity(),
