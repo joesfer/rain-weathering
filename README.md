@@ -5,6 +5,8 @@ Ages a 3D model outdoors, year by year, from where rain lands on it and where th
 - **Metal patina**: bronze or copper that turns green where rain washes it, stays dark where it is sheltered, and gets pale tracks where water runs down. See [Metal patina](#metal-patina).
 - **Forest stone**: stone in a damp forest that grows moss and lichen and loses its clean surface. See [Forest stone](#forest-stone).
 
+![What water does to a surface](docs/diagrams/What%20water%20does.svg)
+
 The project began as a test of one idea: that rain and running water alone explain the pattern of patina on a copper statue. They explain where the green and dark zones fall. To look like the bronze statue in Osaka it was compared with, the metal also needed water that runs in separate rivulets, soot, and metal that corrodes unevenly.
 
 The surface is represented by **surfels**: points sampled evenly over the mesh, each standing for the patch of surface nearest to it. Water moves between neighbouring surfels, so the simulation never depends on the mesh's triangles or on a UV layout.
@@ -66,7 +68,7 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 ### Diagrams
 
-`npm run diagrams` redraws every diagram in this README into `docs/diagrams/` as SVG. It needs python3 with numpy and matplotlib. The surfel-graph and flow-graph diagrams run the real sampling and flow code on the cantilever first (`scripts/export-diagram-data.mts`), and the corrosion diagram runs the real corrosion rules (`scripts/export-corrosion-data.mts`), so regenerating them after a code change shows what the code now does. The scripts are `scripts/draw-method-diagrams.py` (hand-drawn geometry) and `scripts/diagrams/` (surfel graph, hash grid, mesh sampling, corrosion layers). The Obsidian method notes embed the same files, renamed with a "Copper Patina — " prefix.
+`npm run diagrams` redraws every diagram in this README into `docs/diagrams/` as SVG. It needs python3 with numpy and matplotlib. The surfel-graph, flow-graph and water-adds-up diagrams run the real sampling and flow code on the cantilever first (`scripts/export-diagram-data.mts`), and the corrosion diagram runs the real corrosion rules (`scripts/export-corrosion-data.mts`), so regenerating them after a code change shows what the code now does. The scripts are `scripts/draw-method-diagrams.py` (hand-drawn geometry) and `scripts/diagrams/` (what water does, surfel graph, water adding up, averaging, hash grid, mesh sampling, corrosion layers). The Obsidian notes embed the same files, renamed with a "Copper Patina — " prefix, or "Weathering by Water — " for the three made for the write-up (what water does, water adds up, averaging hides the tracks).
 
 ## Test scenes
 
@@ -130,6 +132,10 @@ The page starts from two sets of undirected links: the cached neighbour graph, a
 
 ![Directed flow graph](docs/diagrams/Directed%20flow%20graph.svg)
 
+Water adds up on its way down: each surfel passes on its own rain plus whatever reached it from above. The surfels and links below come from the cantilever's incline, with the same rain on every surfel.
+
+![Water adding up on a slope](docs/diagrams/Water%20adds%20up.svg)
+
 Each surfel does one of three things with the water reaching it:
 
 - **Drips**, when its normal points further below the horizontal than the drip threshold (45° by default): all its water falls onto its landing surfel, or off the mesh. The precompute finds the landing surfel for every surfel facing sideways or down (`src/flow/dripLanding.ts`): a ray cast straight down hits a triangle, and the drop lands on the nearest lower surfel on the side of that triangle facing the drop, searching two spacings around the hit. If none lies there, the drop has hit the inside of a closed solid and its water leaves the mesh.
@@ -162,6 +168,10 @@ With `patina=<years>` in the URL, the page ages the metal year by year from bare
 - **Water carries copper** (`carry.ts`). Washed metal gives copper to the water, which leaves it where drops hang, water stands or a film dries.
 - **The metal is uneven**: smooth noise makes some patches corrode faster than others.
 - **Colour comes from the stack** (`layerColour.ts`): each layer is a translucent coating over the metal (Kubelka and Munk 1931, as used by Dorsey and Hanrahan 1996).
+
+Rivulets matter because the effect of running water saturates, so the effect of the average water isn't the average of the effects. Averaged water would turn all of the metal the same middling green:
+
+![Averaging hides the tracks](docs/diagrams/Averaging%20hides%20the%20tracks.svg)
 
 ![Corrosion layers over a century](docs/diagrams/Corrosion%20layers%20over%20a%20century.svg)
 
