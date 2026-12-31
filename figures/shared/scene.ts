@@ -12,6 +12,9 @@ export interface FigureScene {
   readonly skyVisibility: Float32Array;
   /** Surfel that water dripping from each surfel lands on, or -1. */
   readonly dripLanding: Int32Array;
+  /** Rain landing per unit area with no wind, and from each wind direction, surfel after surfel. */
+  readonly calmRain?: Float32Array;
+  readonly windRain?: Float32Array;
 }
 
 /** Directions and shares are kept to 1 part in 32767, which halves their size. */
@@ -27,6 +30,7 @@ export function encodeScene(scene: FigureScene): string {
     landedRain: toBase64(scene.landedRain),
     skyVisibility: short(scene.skyVisibility),
     dripLanding: toBase64(scene.dripLanding),
+    ...(scene.calmRain && scene.windRain ? { calmRain: short(scene.calmRain), windRain: short(scene.windRain) } : {}),
   });
 }
 
@@ -41,6 +45,7 @@ export function decodeScene(text: string): FigureScene {
     landedRain: new Float32Array(fromBase64(json.landedRain)),
     skyVisibility: short('skyVisibility'),
     dripLanding: new Int32Array(fromBase64(json.dripLanding)),
+    ...(json.windRain ? { calmRain: short('calmRain'), windRain: short('windRain') } : {}),
   };
 }
 
@@ -56,4 +61,10 @@ function fromBase64(text: string): ArrayBuffer {
   const bytes = new Uint8Array(chars.length);
   for (let i = 0; i < chars.length; i++) bytes[i] = chars.charCodeAt(i);
   return bytes.buffer;
+}
+
+export async function loadScene(url: string): Promise<FigureScene> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`the model did not load (${response.status})`);
+  return decodeScene(await response.text());
 }

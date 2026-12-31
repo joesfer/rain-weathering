@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Four layers growing on bronze</title>
+    <link rel="stylesheet" href="./shared/figure.css" />
+  </head>
+  <body>
+    <div id="places"></div>
+    <p id="status" role="status">Loading…</p>
+    <div class="controls">
+      <label class="setting">Soot in the air <input type="range" id="soot" min="0" max="0.3" step="0.01" value="0.12" /></label>
+      <div class="player">
+        <button type="button" id="play">Pause</button>
+        <input type="range" id="slider" min="0" max="1" step="any" value="0" aria-label="Year" />
+        <output id="at" for="slider"></output>
+      </div>
+    </div>
+    <script type="module" src="./layers/main.ts"></script>
+  </body>
+</html>

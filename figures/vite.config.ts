@@ -9,7 +9,7 @@ export default defineConfig({
   build: {
     outDir: '../dist/figures',
     emptyOutDir: true,
-    rolldownOptions: { input: { rivulets: `${import.meta.dirname}/rivulets.html` } },
+    rolldownOptions: { input: ['index', 'sampling', 'rain', 'flow', 'dips', 'rivulets', 'layers', 'moss'].map((page) => `${import.meta.dirname}/${page}.html`) },
   },
   server: { host: true, allowedHosts: ['.ts.net'] },
 });

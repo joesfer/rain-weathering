@@ -5,21 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Rain and patina on a bronze teapot</title>
     <meta name="claude:search" content="An interactive figure of a bronze teapot in the rain. Drops follow the paths the simulation computed while a century of patina builds up. Buttons switch between separate rivulets and averaged water, and a slider sets the year." />
-    <link rel="stylesheet" href="./figure.css" />
+    <link rel="stylesheet" href="./shared/figure.css" />
   </head>
   <body>
     <canvas id="view" tabindex="0" aria-label="A bronze teapot in the rain. Drag sideways, or use the left and right arrow keys, to turn it."></canvas>
     <p id="status" role="status">Working out where the water runs…</p>
     <div class="controls">
-      <div class="choice" role="group" aria-label="How the water runs">
-        <button type="button" data-water="rivulets" aria-pressed="true">Rivulets</button>
-        <button type="button" data-water="averaged" aria-pressed="false">Averaged</button>
+      <div class="choice" id="water" role="group" aria-label="How the water runs">
+        <button type="button" data-choice="rivulets" aria-pressed="true">Rivulets</button>
+        <button type="button" data-choice="averaged" aria-pressed="false">Averaged</button>
       </div>
       <button type="button" id="drops" aria-pressed="true">Drops</button>
-      <div class="years">
+      <div class="player">
         <button type="button" id="play">Pause</button>
-        <input type="range" id="year" min="0" max="100" step="1" value="0" aria-label="Year" />
-        <output id="yearText" for="year">Year 0</output>
+        <input type="range" id="slider" min="0" max="100" step="any" value="0" aria-label="Year" />
+        <output id="at" for="slider">Year 0</output>
       </div>
     </div>
     <script type="module" src="./rivulets/main.ts"></script>

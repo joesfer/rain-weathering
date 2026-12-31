@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Water adding up on its way down a teapot</title>
+    <link rel="stylesheet" href="./shared/figure.css" />
+  </head>
+  <body>
+    <canvas id="view" tabindex="0" aria-label="Water being passed from surfel to surfel down a teapot. Drag sideways, or use the left and right arrow keys, to turn it."></canvas>
+    <p id="status" role="status">Loading…</p>
+    <div class="controls">
+      <div class="player">
+        <button type="button" id="play">Pause</button>
+        <input type="range" id="slider" min="0" max="1" step="any" value="0" aria-label="How far down the water has been passed" />
+        <output id="at" for="slider"></output>
+      </div>
+    </div>
+    <script type="module" src="./flow/main.ts"></script>
+  </body>
+</html>

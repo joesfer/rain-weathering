@@ -72,16 +72,24 @@ Headless Chrome can't put a WebGPU canvas into a screenshot, so the script press
 
 ### Figures for the write-up
 
-`figures/` holds small live figures to embed in a web page, each an HTML page of its own. They run the simulation code from `src/` in a worker and draw with WebGL 2, so they work in browsers without WebGPU.
+`figures/` holds small live figures to embed in a web page, each an HTML page of its own. They run the simulation code from `src/`, in a worker where it takes long, and draw with WebGL 2, so they work in browsers without WebGPU.
 
 ```sh
-npm run figures:dev      # then open /rivulets.html
+npm run figures:dev      # then open the address it prints
 npm run figures:build    # writes dist/figures/
 ```
 
-- **Rivulets** (`figures/rivulets.html`): a bronze teapot 25 cm tall over 100 years, with the water in separate rivulets or averaged. Drops follow the paths of the flow graph. The simulation itself has no moving water, so their speed means nothing. Add `?water=averaged` to start with averaged water.
+- **Surfels** (`sampling.html`): dart throwing on the teapot, point by point, then the area each surfel stands for. The other setting shows as many purely random points.
+- **Rain** (`rain.html`): the rain each surfel gathers as the wind turns, with some of the rays: blue where the way to the sky is clear, red up to what blocks it.
+- **Flow** (`flow.html`): the sweep that adds water up, stopped anywhere by the slider. Links are as wide as the square root of their water.
+- **Dips** (`dips.html`): a slab with two hollows that fill and spill, or that keep their water. The rising water is only for show: the simulation treats dips as full from the start.
+- **Rivulets** (`rivulets.html`): a bronze teapot 25 cm tall over 100 years, with the water in separate rivulets or averaged. Drops follow the paths of the flow graph. The simulation itself has no moving water, so their speed means nothing. Add `?water=averaged` to start with averaged water.
+- **Layers** (`layers.html`): oxide, green patina and soot over a century at three places that differ in water, drawn to scale. Copper carried in by water is left out.
+- **Moss and lichen** (`moss.html`): a stone lantern 80 cm tall over 60 years, in half shade or damp.
 
-Ray casting and sampling are too slow for a reader to wait for, so `scripts/bake-figure-scenes.mts` does those beforehand; the flow graph, the rivulets and the corrosion are worked out in the page. A push to `main` publishes the figures with GitHub Pages (`.github/workflows/figures.yml`), once Pages is set to build from GitHub Actions in the repository's settings.
+The moving figures use the teapot and shapes made in code, because the terms of the Stanford scans rule out animating the Buddha. `figures/moss/stoneMesh.ts` and `figures/shared/surfelField.ts` repeat in GLSL what `src/viewer/stonePass.ts` and the viewer's surfel kernel do in WGSL, so a change to one needs the same change in the other.
+
+Ray casting and sampling are too slow for a reader to wait for, so `scripts/bake-figure-scenes.mts` does those beforehand; the flow graph, the rivulets, the corrosion and the moss are worked out in the page. A push to `main` publishes the figures with GitHub Pages (`.github/workflows/figures.yml`), once Pages is set to build from GitHub Actions in the repository's settings.
 
 ## Test scenes
 
